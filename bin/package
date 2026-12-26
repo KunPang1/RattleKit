@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Build an App Sandbox bundle and a component installer without uploading anything."""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CAPABILITIES = {"user-selected.read-only", "user-selected.read-write",
+                "downloads.read-only", "downloads.read-write"}
+APP_CERTS = ("Apple Distribution:", "3rd Party Mac Developer Application:")
+INSTALLER_CERTS = ("Mac Installer Distribution:", "3rd Party Mac Developer Installer:")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def run(*args):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE).stdout
+
+
+def identity(key, prefixes, policy):
+    require(key, "Set both RK_APP_IDENTITY and RK_INSTALLER_IDENTITY for distribution.")
+    lines = run("security", "find-identity", "-v", "-p", policy).decode()
+    found = [(sha, label) for sha, label in re.findall(r'([0-9A-F]{40}) "(.+?)"', lines)
+             if label.startswith(prefixes) and key in (sha, label)]
+    require(len(found) == 1, "Expected one valid identity for " + prefixes[0])
+    return found[0]
+
+
+def signing(mode, bundle, contents):
+    grants = {}
+    if mode in ("local", "archive"):
+        return "-", None, grants
+    cert, label = identity(os.getenv("RK_APP_IDENTITY"), APP_CERTS, "codesigning")
+    _, installer_label = identity(os.getenv("RK_INSTALLER_IDENTITY"), INSTALLER_CERTS, "basic")
+    match = re.search(r"\(([A-Z0-9]{10})\)$", label)
+    require(match and installer_label.endswith(match[0]), "Signing teams must match.")
+    team = match[1]
+    profile = os.getenv("RK_PROFILE")
+    if profile:
+        embedded = contents / "embedded.provisionprofile"
+        shutil.copyfile(profile, embedded)
+        data = plistlib.loads(run("security", "cms", "-D", "-i", embedded))
+        ent = data["Entitlements"]
+        require(data["ExpirationDate"] > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+                "Expired profile.")
+        require("OSX" in data["Platform"] and team in data["TeamIdentifier"]
+                and ent.get("com.apple.developer.team-identifier") == team,
+                "Expected a matching macOS profile.")
+        require(not (data.get("ProvisionsAllDevices") or "ProvisionedDevices" in data
+                     or ent.get("get-task-allow") or ent.get("com.apple.security.get-task-allow")),
+                "Expected a Mac App Store distribution profile.")
+        require(any(hashlib.sha1(der).hexdigest().upper() == cert for der in data["DeveloperCertificates"]),
+                "Profile does not authorize the chosen certificate.")
+        app_id = ent["com.apple.application-identifier"]
+        require(app_id in [p + "." + bundle for p in data["ApplicationIdentifierPrefix"]],
+                "Profile must match the explicit bundle ID.")
+        grants.update({"com.apple.application-identifier": app_id,
+                       "com.apple.developer.team-identifier": team})
+    else:
+        require(mode != "testflight", "TestFlight requires RK_PROFILE.")
+    return cert, installer_label, grants
+
+
+def icon(png, work):
+    folder = work / "AppIcon.iconset"
+    folder.mkdir()
+    info = run("sips", "-g", "pixelWidth", "-g", "pixelHeight", png).decode()
+    require("pixelWidth: 1024\n" in info and "pixelHeight: 1024\n" in info, "Expected a 1024x1024 icon.")
+    for size in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            run("sips", "-Z", str(size * scale), png, "--out",
+                folder / f"icon_{size}x{size}{suffix}.png")
+    dest = work / "AppIcon.icns"
+    run("iconutil", "-c", "icns", folder, "-o", dest)
+    return dest
+
+
+def package(config, mode):
+    cfg = json.loads(config.read_text())
+    base = config.resolve().parent
+    keys = {"name", "bundle_id", "version", "build", "category", "files", "executable",
+            "icon", "resources", "agent", "languages", "minimum_system"}
+    require(not set(cfg).difference(keys), "Unknown package configuration field.")
+    name = cfg["name"]
+    require(re.fullmatch(r"[A-Za-z0-9][\w -]*", name), "Invalid application name.")
+    bundle = cfg["bundle_id"] + (".sandbox" if mode == "local" else "")
+    require(re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", bundle), "Invalid bundle ID.")
+    require(re.fullmatch(r"\d+(\.\d+){0,2}", cfg["version"])
+            and re.fullmatch(r"[1-9]\d*", cfg["build"]), "Invalid version or build number.")
+    require(cfg["category"].startswith("public.app-category."), "Invalid app category.")
+    caps = cfg["files"]
+    require(isinstance(caps, list) and set(caps) <= CAPABILITIES
+            and len({s.split(".")[0] for s in caps}) == len(caps), "Invalid or conflicting file access.")
+    exe = base / cfg["executable"]
+    require(exe.is_file() and os.access(exe, os.X_OK), "Missing executable.")
+    output = base / "build" / mode
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        work = Path(tmp)
+        app = work / (name + ".app")
+        contents = app / "Contents"
+        resources = contents / "Resources"
+        resources.mkdir(parents=True)
+        cert, installer, ent = signing(mode, bundle, contents)
+        ent["com.apple.security.app-sandbox"] = True
+        for cap in caps:
+            ent["com.apple.security.files." + cap] = True
+        entfile = work / "sandbox.plist"
+        entfile.write_bytes(plistlib.dumps(ent))
+        (contents / "MacOS").mkdir()
+        shutil.copyfile(exe, contents / "MacOS" / name)
+        (contents / "MacOS" / name).chmod(0o755)
+        shutil.copyfile(icon(base / cfg["icon"], work), resources / "AppIcon.icns")
+        shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE-RattleKit.txt")
+        shutil.copyfile(ROOT / "NOTICE-battle.txt", resources / "NOTICE-battle.txt")
+        for path in cfg.get("resources", []):
+            source = base / path
+            require(not (resources / source.name).exists(), "Duplicate resource.")
+            if source.name == "PrivacyInfo.xcprivacy":
+                run("plutil", "-lint", source)
+            shutil.copyfile(source, resources / source.name)
+        info = dict(CFBundlePackageType="APPL", CFBundleExecutable=name,
+                    CFBundleName=name, CFBundleDisplayName=name, CFBundleIdentifier=bundle,
+                    CFBundleShortVersionString=cfg["version"], CFBundleVersion=cfg["build"],
+                    CFBundleIconFile="AppIcon.icns", CFBundleDevelopmentRegion="en",
+                    CFBundleLocalizations=cfg.get("languages", ["en"]),
+                    CFBundleSupportedPlatforms=["MacOSX"], LSApplicationCategoryType=cfg["category"],
+                    LSMinimumSystemVersion=cfg.get("minimum_system", "13.0"),
+                    LSUIElement=cfg.get("agent", False), NSHighResolutionCapable=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        if mode == "archive":
+            from xcode_archive import archive
+            archive(app, entfile, output, os.getenv("RK_TEAM_ID", ""))
+            return
+        run("codesign", "--force", "--sign", cert, "--options", "runtime",
+            "--entitlements", entfile, app)
+        run("codesign", "--verify", "--strict", app)
+        actual = plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", app))
+        require(actual == ent, "Signed entitlements differ from the requested policy.")
+        pkg = work / f"{name}-{mode}.pkg"
+        sign = ["--sign", installer] if installer else []
+        run("productbuild", "--component", app, "/Applications", *sign, pkg)
+        if installer:
+            run("pkgutil", "--check-signature", pkg)
+        else:
+            print("Local sandbox test only. The installer is unsigned and cannot be uploaded.")
+        dest = output / app.name
+        if dest.exists():
+            old = plistlib.loads((dest / "Contents/Info.plist").read_bytes())
+            require(old["CFBundleIdentifier"] == bundle, "Refusing to replace an unrelated application.")
+            dest.rename(work / "previous.app")
+        app.rename(dest)
+        pkg.replace(output / pkg.name)
+        print(dest, output / pkg.name, sep="\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("mode", choices=("local", "store", "testflight", "archive"), nargs="?", default="local")
+    args = parser.parse_args()
+    try:
+        package(args.config, args.mode)
+    except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException,
+            subprocess.CalledProcessError) as failure:
+        sys.exit(f"Packaging failed: {failure}")

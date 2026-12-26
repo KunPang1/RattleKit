@@ -29,3 +29,5 @@ echo 'Image thumbnails and icon fallback passed'
 sips -g pixelWidth -g pixelHeight probe.png
 if otool -L probe | grep -qi 'libswift'; then echo "Unexpected Swift dependency"; exit 1; fi
 echo "RattleKit smoke test passed"
+cd "$root"
+tests/package.sh

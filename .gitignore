@@ -1,3 +1,8 @@
 /build/
 *.rk/
 .DS_Store
+
+*.provisionprofile
+*.mobileprovision
+*.p12
+__pycache__/

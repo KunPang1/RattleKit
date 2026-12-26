@@ -337,7 +337,7 @@ pub(crate) fn render(scene: &Canvas, bounds: Rect) {
                 }
                 Op::Icon(r, path) => draw_fitted(crate::desktop::icon(path), *r),
                 Op::Thumbnail(r, path) => {
-                    let pixels = (r.size.w.max(r.size.h) * scale * 2.0).ceil().clamp(1.0, 512.0) as usize;
+                    let pixels = (r.size.w.max(r.size.h) * scale * 2.0).ceil().clamp(1.0, 1024.0) as usize;
                     let img = crate::desktop::thumbnail(path, pixels);
                     draw_fitted(
                         if img.is_null() {

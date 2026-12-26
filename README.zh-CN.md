@@ -57,6 +57,40 @@ open build/Hello.app
 
 已有 .crates 的工程可以直接加入一行 `rattlekit path/to/RattleKit/src/lib.rt std`，在应用的依赖列表加入 `rattlekit`，并把 bin 放到 PATH 前端、设置 `CC=rk-link` 后调用 rattle-mac。参考 [bin/build](bin/build) 和 [bin/rk-link](bin/rk-link)。
 
+## 沙盒与商店打包
+
+将以下内容保存为项目里的 `macos.json`，准备一张 1024×1024 PNG 图标。路径相对于配置文件。构建好可执行文件后运行 `../RattleKit/bin/package macos.json local`。
+
+```json
+{
+  "name": "Hello",
+  "bundle_id": "com.example.hello",
+  "version": "1.0.0",
+  "build": "1",
+  "category": "public.app-category.utilities",
+  "executable": "build/Hello",
+  "icon": "icon.png",
+  "files": ["user-selected.read-write"]
+}
+```
+
+[打包工具](bin/package)默认为应用开启 App Sandbox 和强化运行时，检查签名和实际权限。按需声明 `user-selected` 或 `downloads` 的 `.read-only` 或 `.read-write` 权限。无需外部文件时用空数组。可选的 `agent` 控制菜单栏应用模式，`languages` 设置本地化，`resources` 将文件平铺到应用资源目录，可包含应用自己的隐私清单。
+
+- `local` 在标识后追加 `.sandbox`，生成本机临时签名的应用和未签名的测试安装包。直接打开 `build/local/Hello.app` 即可测试。
+- `store` 和 `testflight` 使用正式标识。设置 `RK_APP_IDENTITY` 和 `RK_INSTALLER_IDENTITY` 为钥匙串中同一团队的发行证书全名。将 `RK_PROFILE` 指向匹配的 Mac App Store 描述文件。[TestFlight 需要描述文件](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。仅使用此工具提供的非受限权限时，商店模式可以省略描述文件。
+- 发行模式缺少凭据会报错。产物位于 `build/store` 或 `build/testflight`，没有自动上传步骤。请在项目之外保管签名资料，上传前在 Apple 工具中验证安装包。
+
+也可用完整 Xcode 做自动签名。在 Xcode 登录开发者账号，设置环境变量 `RK_TEAM_ID`，按下面的示例归档并导出。两个命令都允许 Xcode 在开发者后台创建或更新标识、证书和描述文件。导出选项保留原版本与构建号，且仅导出到本地。
+
+```sh
+../RattleKit/bin/package macos.json archive
+xcodebuild -exportArchive -archivePath build/archive/Hello.xcarchive \
+  -exportOptionsPlist build/archive/ExportOptions.plist \
+  -exportPath build/release -allowProvisioningUpdates
+```
+
+用 `desktop::choose_files_at` 或拖放取得用户授权的路径。本例只在当前会话使用，不保存跨启动授权。`sandbox::temporary_folder()` 在容器临时目录创建独立目录，调用方负责清理。`desktop::resource_text` 读取 UTF-8 资源，`desktop::message` 在主线程显示原生提示框。`bin/test` 还会验证沙盒拒绝读取未经授权的外部样本、允许容器内导出。
+
 ## 窗口和事件
 
 - 实现 [App](src/window.rt) 的 event 与 draw，在主线程调用一次 run。Window::new 指定逻辑尺寸。默认允许缩放，设 resizable 为 false 可以关闭。缩放保留宽高比，指针坐标自动换算到逻辑画布。
@@ -105,7 +139,7 @@ open build/Hello.app
 | `desktop::choose_files(prompt, folders_only, multiple)`、`prompt`、`reveal`、`downloads` | 原生文件选择、文本输入、Finder 定位和下载目录查询 |
 | `files::export(paths, directory, &job)` | 在后台线程处理大文件。[Export](src/files.rt) 支持 ZIP、编号副本和 JPEG 或 PNG 转换，使用绝对路径，返回输出路径或错误信息 |
 
-[桌面测试](tests/desktop.rt) 涵盖隔离剪贴板、同名保护、图片转换、压缩包校验及失败场景。导出时用系统工具和私有暂存目录，拒绝顶层符号链接、源目录内的目标和非法前缀，最终提交时禁止覆盖已有文件。
+[桌面测试](tests/desktop.rt) 涵盖隔离剪贴板、同名保护、图片转换、压缩包校验及失败场景。导出通过 Foundation、ImageIO 和 macOS 自带的 libarchive 在私有目录内进行。ZIP 不接受嵌套符号链接和特殊文件。导出会拒绝顶层符号链接、源目录内的目标和非法前缀，最终提交时禁止覆盖已有文件。
 
 运行 `bin/test` 后，可在图形登录会话中运行[快速查看测试](tests/quicklook.rt)。测试会短暂打开原生预览面板，切换文件，并检查关闭后能否重新打开。
 

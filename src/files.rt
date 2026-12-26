@@ -1,7 +1,7 @@
-// Local exports. System utilities receive separate argv entries, never shell text.
+//! Local exports run inside the caller’s sandbox.
+use crate::objc::*;
 use std::ffi::CString;
 use std::fs;
-use std::os::darwin::process::Command;
 
 unsafe extern "C" {
     fn mkdtemp(template: *mut u8) -> *mut u8;
@@ -104,11 +104,23 @@ fn unique(dir: &str, n: &str) -> Result<String, String> {
     }
     Err("Too many files with the same name.".to_string())
 }
-fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
-    if cmd.output().map(|o| o.status.success()).unwrap_or(false) {
-        Ok(())
-    } else {
-        Err(format!("Could not process {}.", what))
+fn copy_item(path: &str, out: &str) -> bool {
+    unsafe extern "C" {
+        #[link_name = "objc_msgSend"]
+        fn copy_path(manager: Id, selector: Sel, path: Id, out: Id, error: *mut Id) -> bool;
+    }
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let fm = send(class("NSFileManager\0"), sel("defaultManager\0"));
+        let ok = copy_path(
+            fm,
+            sel("copyItemAtPath:toPath:error:\0"),
+            string(path),
+            string(out),
+            std::ptr::null_mut(),
+        );
+        objc_autoreleasePoolPop(pool);
+        ok
     }
 }
 fn canonical(path: &str) -> Result<String, String> {
@@ -167,31 +179,17 @@ fn stage(paths: &[String], dir: &str, tmp: &str, target: &str, job: &Export) -> 
             quality,
         } = job
         {
-            let mut cmd = Command::new("/usr/bin/sips");
-            let kind = if *format == Format::Png { "png" } else { "jpeg" };
-            cmd.args(&["-s", "format", kind]);
-            if *format == Format::Jpeg {
-                cmd.args(&["-s", "formatOptions", &quality.clamp(&1, &100).to_string()]);
-            }
-            if *max_edge > 0 {
-                cmd.args(&["-Z", &max_edge.to_string()]);
-            }
-            cmd.args(&[path, "--out", &out]);
-            run(&mut cmd, name(path))?;
-            if !fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+            if !crate::desktop::convert_image(path, &out, *format == Format::Jpeg, *max_edge, *quality) {
                 return Err("Image conversion failed.".to_string());
             }
-        } else {
-            run(Command::new("/usr/bin/ditto").args(&[path, &out]), name(path))?;
+        } else if !copy_item(path, &out) {
+            return Err(format!("Could not copy {}.", name(path)));
         }
     }
     let mut ready = folder;
     if let Export::Zip(_) = job {
         let zip = format!("{}/archive.zip", tmp);
-        run(
-            Command::new("/usr/bin/ditto").args(&["-c", "-k", "--norsrc", &ready, &zip]),
-            "ZIP",
-        )?;
+        crate::zip::write(&ready, &zip)?;
         ready = zip;
     }
     let dest = unique(dir, target)?;

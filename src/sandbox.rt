@@ -1,0 +1,20 @@
+//! Session storage inside the calling app's macOS temporary directory.
+use crate::objc::*;
+unsafe extern "C" {
+    fn NSTemporaryDirectory() -> Id;
+}
+
+/// Use Foundation's container-aware path even when TMPDIR was inherited from a shell.
+pub fn temporary_directory() -> String {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let path = text_value(NSTemporaryDirectory());
+        objc_autoreleasePoolPop(pool);
+        path
+    }
+}
+
+/// A fresh, private directory. The caller owns cleanup and can keep it for a drag session.
+pub fn temporary_folder() -> Result<String, String> {
+    crate::files::private_folder(&temporary_directory())
+}

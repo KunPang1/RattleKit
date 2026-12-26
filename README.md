@@ -55,6 +55,40 @@ open build/Hello.app
 
 For an existing `.crates` project, add `rattlekit path/to/RattleKit/src/lib.rt std`, include `rattlekit` in your app's dependencies, prepend the library's `bin` directory to `PATH` and set `CC=rk-link` before calling `rattle-mac`. See [bin/build](bin/build) and [bin/rk-link](bin/rk-link).
 
+## App Sandbox and distribution
+
+Save this as `macos.json` next to your project’s 1024×1024 PNG icon. Paths are relative to the configuration file. After compiling, run `../RattleKit/bin/package macos.json local`.
+
+```json
+{
+  "name": "Hello",
+  "bundle_id": "com.example.hello",
+  "version": "1.0.0",
+  "build": "1",
+  "category": "public.app-category.utilities",
+  "executable": "build/Hello",
+  "icon": "icon.png",
+  "files": ["user-selected.read-write"]
+}
+```
+
+The [packager](bin/package) enables App Sandbox and the hardened runtime and checks the signed entitlements. Request only the file access you need. Each of `user-selected` and `downloads` accepts either `.read-only` or `.read-write`. Use an empty list for container-only apps. Optional fields include `agent` for menu bar apps, `languages` for localizations and `resources` for individual files such as an app-specific privacy manifest.
+
+- `local` appends `.sandbox` to the bundle ID and creates an ad hoc signed app and unsigned test installer. Open `build/local/Hello.app` directly.
+- `store` and `testflight` use the configured ID. Set `RK_APP_IDENTITY` and `RK_INSTALLER_IDENTITY` to the full Keychain names of your app and installer distribution identities from the same team. Set `RK_PROFILE` to a matching Mac App Store distribution profile. [TestFlight requires a profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles). Store mode can omit it for the unrestricted capabilities offered here.
+- Distribution builds fail on missing credentials. Find the results in `build/store` or `build/testflight`. Keep signing material outside the project. Validate with Apple before submission. The tool never uploads.
+
+For automatic signing, use full Xcode with a signed-in developer account and set the `RK_TEAM_ID` environment variable. Both commands allow Xcode to create or update identifiers, certificates and provisioning profiles in the developer portal. The generated export options preserve version and build numbers and export locally.
+
+```sh
+../RattleKit/bin/package macos.json archive
+xcodebuild -exportArchive -archivePath build/archive/Hello.xcarchive \
+  -exportOptionsPlist build/archive/ExportOptions.plist \
+  -exportPath build/release -allowProvisioningUpdates
+```
+
+Use `desktop::choose_files_at` or drag and drop to obtain user-selected paths for the current session. The framework does not persist access across launches. `sandbox::temporary_folder()` creates a private folder under the app’s temporary directory. Clean it up when finished. Use `desktop::resource_text` for bundled UTF-8 text and `desktop::message` for a main-thread alert. The sandbox probe in `bin/test` checks that an unselected external fixture is inaccessible and in-container exports work.
+
 ## Windows and events
 
 - Implement `event` and `draw` on [App](src/window.rt). Call `run` once on the main thread. `Window::new` sets the logical size. Set `resizable` to `false` to disable resizing. Resizing preserves the aspect ratio and maps pointer positions back to the logical canvas.
@@ -103,7 +137,7 @@ The [shelf example](examples/shelf/src/main.rt) accepts Finder file URLs and let
 | `desktop::choose_files(prompt, folders_only, multiple)`, `prompt`, `reveal`, `downloads` | Show a native file picker, ask for text, reveal a file in Finder or resolve Downloads. |
 | `files::export(paths, directory, &job)` | Run on a worker for large inputs. [Export](src/files.rt) supports ZIP archives, numbered copies and JPEG/PNG conversion. Returns a new output path or a message. Use absolute paths. |
 
-The [desktop tests](tests/desktop.rt) exercise a private pasteboard, collision handling, conversion, ZIP validation and failure cases. File exports use system utilities and a private staging directory. They reject top-level symbolic links, destinations inside an input and invalid prefixes. The final rename refuses to replace existing output.
+The [desktop tests](tests/desktop.rt) exercise a private pasteboard, collision handling, conversion, ZIP validation and failure cases. Exports use Foundation, ImageIO and the macOS SDK’s libarchive in a private staging directory. ZIP rejects nested links and special files. They reject top-level symbolic links, destinations inside an input and invalid prefixes. The final rename refuses to replace existing output.
 
 To exercise [Quick Look](tests/quicklook.rt) in a graphical session, run these commands after `bin/test`. The test briefly opens the native preview panel, switches files and checks that it can reopen after dismissal.
 

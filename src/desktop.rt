@@ -262,12 +262,15 @@ unsafe extern "C" {
     fn CGImageSourceCreateWithURL(url: Id, options: Id) -> Id;
     fn CGImageSourceCreateThumbnailAtIndex(source: Id, index: usize, options: Id) -> Id;
     fn CGImageRelease(image: Id);
+    fn CGImageDestinationCreateWithURL(url: Id, kind: Id, count: usize, options: Id) -> Id;
+    fn CGImageDestinationAddImage(dest: Id, image: Id, options: Id);
+    fn CGImageDestinationFinalize(dest: Id) -> bool;
     fn CFRelease(value: Id);
 }
 
 // The community compiler does not support extern statics. Look up the public
-// ImageIO CFString constants by name instead of hardcoding their string values.
-fn image_key(symbol: &str) -> Id {
+// AppKit and ImageIO string constants by name instead of hardcoding their string values.
+fn system_string(symbol: &str) -> Id {
     assert!(symbol.ends_with('\0'));
     unsafe {
         let address = dlsym(-2isize as Id, symbol.as_ptr());
@@ -276,11 +279,11 @@ fn image_key(symbol: &str) -> Id {
 }
 
 // Decode only a display-sized first frame. ImageIO applies the camera orientation.
-fn decode_thumbnail(path: &str, pixels: usize) -> Id {
+fn decode_frame(path: &str, pixels: usize) -> Id {
     unsafe {
-        let create = image_key("kCGImageSourceCreateThumbnailFromImageAlways\0");
-        let orient = image_key("kCGImageSourceCreateThumbnailWithTransform\0");
-        let max_size = image_key("kCGImageSourceThumbnailMaxPixelSize\0");
+        let create = system_string("kCGImageSourceCreateThumbnailFromImageAlways\0");
+        let orient = system_string("kCGImageSourceCreateThumbnailWithTransform\0");
+        let max_size = system_string("kCGImageSourceThumbnailMaxPixelSize\0");
         if create.is_null() || orient.is_null() || max_size.is_null() {
             return NIL;
         }
@@ -294,9 +297,50 @@ fn decode_thumbnail(path: &str, pixels: usize) -> Id {
         set_key(opts, set, yes, create);
         set_key(opts, set, yes, orient);
         let limit = object_at(class("NSNumber\0"), sel("numberWithUnsignedInteger:\0"), pixels);
-        set_key(opts, set, limit, max_size);
+        if pixels > 0 {
+            set_key(opts, set, limit, max_size);
+        }
         let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts);
         CFRelease(src);
+        cg
+    }
+}
+
+pub(crate) fn convert_image(path: &str, out: &str, jpeg: bool, edge: u32, quality: u32) -> bool {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let cg = decode_frame(path, edge as usize);
+        let mut ok = false;
+        if !cg.is_null() {
+            let kind = if jpeg { "public.jpeg" } else { "public.png" };
+            let dest = CGImageDestinationCreateWithURL(file_url(out), string(kind), 1, NIL);
+            if !dest.is_null() {
+                let opts = send(class("NSMutableDictionary\0"), sel("dictionary\0"));
+                if jpeg {
+                    let key = system_string("kCGImageDestinationLossyCompressionQuality\0");
+                    let q = send_real(
+                        class("NSNumber\0"),
+                        sel("numberWithDouble:\0"),
+                        quality.clamp(1, 100) as f64 / 100.0,
+                    );
+                    if !key.is_null() {
+                        set_key(opts, sel("setObject:forKey:\0"), q, key);
+                    }
+                }
+                CGImageDestinationAddImage(dest, cg, opts);
+                ok = CGImageDestinationFinalize(dest);
+                CFRelease(dest);
+            }
+            CGImageRelease(cg);
+        }
+        objc_autoreleasePoolPop(pool);
+        ok
+    }
+}
+
+fn decode_thumbnail(path: &str, pixels: usize) -> Id {
+    unsafe {
+        let cg = decode_frame(path, pixels);
         if cg.is_null() {
             return NIL;
         }
@@ -836,11 +880,11 @@ impl Host {
                 let s = object_at(screens, sel("objectAtIndex:\0"), i);
                 let b = get_rect(s, sel("frame\0"));
                 if b.contains(cursor) && cursor.x >= b.origin.x + b.size.w - opt.edge_width {
-                    let pb = send_id(
-                        class("NSPasteboard\0"),
-                        sel("pasteboardWithName:\0"),
-                        string("Apple CFPasteboard drag"),
-                    );
+                    let drag = system_string("NSPasteboardNameDrag\0");
+                    if drag.is_null() {
+                        return;
+                    }
+                    let pb = send_id(class("NSPasteboard\0"), sel("pasteboardWithName:\0"), drag);
                     if !send_id(pb, sel("availableTypeFromArray:\0"), accepted_types()).is_null() {
                         let available = get_rect(s, sel("visibleFrame\0"));
                         let win_size = get_rect(win, sel("frame\0")).size;
@@ -870,5 +914,32 @@ impl Host {
             put(bar, sel("removeStatusItem:\0"), self.item);
             void(self.item, sel("release\0"));
         }
+    }
+}
+
+/// Read a UTF-8 file bundled in Contents/Resources.
+pub fn resource_text(name: &str) -> Option<String> {
+    if name.is_empty() || name.contains('/') || name.contains('\0') || name == ".." {
+        return None;
+    }
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let bundle = send(class("NSBundle\0"), sel("mainBundle\0"));
+        let path = text_value(pair(bundle, sel("pathForResource:ofType:\0"), string(name), NIL));
+        objc_autoreleasePoolPop(pool);
+        std::fs::read_to_string(path).ok()
+    }
+}
+
+/// Show a native, single-button alert on the main thread.
+pub fn message(title: &str, message: &str, button: &str) {
+    unsafe {
+        let alert = send(class("NSAlert\0"), sel("new\0"));
+        put(alert, sel("setMessageText:\0"), string(title));
+        put(alert, sel("setInformativeText:\0"), string(message));
+        send_id(alert, sel("addButtonWithTitle:\0"), string(button));
+        number(send(alert, sel("window\0")), sel("setLevel:\0"), 8);
+        get_int(alert, sel("runModal\0"));
+        void(alert, sel("release\0"));
     }
 }

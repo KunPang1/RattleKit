@@ -58,6 +58,21 @@ fn main() {
             .status
             .success()
     );
+    let nested = format!("{}/资料", root);
+    fs::create_dir(&nested).unwrap();
+    fs::write(format!("{}/文档.txt", nested), "hello").unwrap();
+    let zip = files::export(
+        &[nested.clone(), nested.clone()],
+        &root,
+        &Export::Zip("Test".to_string()),
+    )
+    .unwrap();
+    assert!(Command::new("/usr/bin/python3")
+        .args(&["-c","import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.read('资料/文档.txt') == z.read('资料 2/文档.txt') == b'hello'", &zip])
+        .status().unwrap().success());
+    std::os::unix::fs::symlink(&one, format!("{}/link", nested)).unwrap();
+    assert!(files::export(&[nested], &root, &Export::Zip("Unsafe".to_string())).is_err());
+    assert!(!std::path::Path::new(&format!("{}/Unsafe.zip", root)).exists());
     let img = Export::Images {
         format: Format::Jpeg,
         max_edge: 120,

@@ -1,0 +1,98 @@
+// Stream a private staging directory through the macOS SDK's libarchive.
+// Never follow links or include the staging path in an entry.
+use crate::objc::Id;
+use std::ffi::CString;
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+
+unsafe extern "C" {
+    fn archive_write_new() -> Id;
+    fn archive_write_set_format_zip(a: Id) -> i32;
+    fn archive_write_set_options(a: Id, opts: *const u8) -> i32;
+    fn archive_write_open_filename(a: Id, path: *const u8) -> i32;
+    fn archive_write_header(a: Id, e: Id) -> i32;
+    fn archive_write_data(a: Id, buf: *const u8, len: usize) -> isize;
+    fn archive_write_finish_entry(a: Id) -> i32;
+    fn archive_write_close(a: Id) -> i32;
+    fn archive_write_free(a: Id) -> i32;
+    fn archive_entry_new() -> Id;
+    fn archive_entry_set_pathname_utf8(e: Id, path: *const u8);
+    fn archive_entry_set_mode(e: Id, mode: u16);
+    fn archive_entry_set_size(e: Id, size: i64);
+    fn archive_entry_set_mtime(e: Id, time: i64, nanoseconds: isize);
+    fn archive_entry_free(e: Id);
+}
+
+const ERROR: &str = "Could not create ZIP.";
+fn check(status: i32) -> Result<(), String> {
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(ERROR.to_string())
+    }
+}
+
+fn entries(a: Id, root: &str, prefix: &str, buf: &mut [u8]) -> Result<(), String> {
+    let err = |_| ERROR.to_string();
+    for child in fs::read_dir(format!("{}/{}", root, prefix)).map_err(err)? {
+        let child = child.map_err(err)?;
+        let name = child.file_name().into_string().map_err(|_| ERROR.to_string())?;
+        if name.contains('\\') {
+            return Err("Cannot archive a name containing a backslash.".to_string());
+        }
+        let relative = format!("{}{}", prefix, name);
+        let path = child.path();
+        let meta = fs::symlink_metadata(&path).map_err(err)?;
+        if !meta.is_file() && !meta.is_dir() {
+            return Err("Cannot archive links or special files.".to_string());
+        }
+        let entry = CString::new(relative.as_str()).unwrap();
+        unsafe {
+            let e = archive_entry_new();
+            if e.is_null() {
+                return Err(ERROR.to_string());
+            }
+            archive_entry_set_pathname_utf8(e, entry.as_ptr().cast());
+            archive_entry_set_mode(e, (meta.mode() & 0o170777) as u16);
+            archive_entry_set_size(e, if meta.is_dir() { 0 } else { meta.len() as i64 });
+            archive_entry_set_mtime(e, meta.mtime(), 0);
+            let status = archive_write_header(a, e);
+            archive_entry_free(e);
+            check(status)?;
+        }
+        if meta.is_file() {
+            let mut file = fs::File::open(&path).map_err(err)?;
+            loop {
+                let n = file.read(buf).map_err(err)?;
+                if n == 0 {
+                    break;
+                }
+                if unsafe { archive_write_data(a, buf.as_ptr(), n) } != n as isize {
+                    return Err(ERROR.to_string());
+                }
+            }
+        }
+        check(unsafe { archive_write_finish_entry(a) })?;
+        if meta.is_dir() {
+            entries(a, root, &format!("{}/", relative), buf)?;
+        }
+    }
+    Ok(())
+}
+pub(crate) fn write(folder: &str, destination: &str) -> Result<(), String> {
+    let path = CString::new(destination).unwrap();
+    unsafe {
+        let a = archive_write_new();
+        if a.is_null() {
+            return Err(ERROR.to_string());
+        }
+        let result = check(archive_write_set_format_zip(a))
+            .and_then(|_| check(archive_write_set_options(a, b"zip:hdrcharset=UTF-8\0".as_ptr())))
+            .and_then(|_| check(archive_write_open_filename(a, path.as_ptr().cast())))
+            .and_then(|_| entries(a, folder, "", &mut vec![0u8; 65536]))
+            .and_then(|_| check(archive_write_close(a)));
+        let status = archive_write_free(a);
+        result.and(check(status))
+    }
+}

@@ -1,0 +1,54 @@
+#![dialect(Rust)]
+#![targets("aarch64-macos")]
+use rattlekit::files::{self, Export, Format};
+use rattlekit::{desktop, sandbox};
+use std::fs;
+
+fn main() {
+    let outside = std::env::args().nth(1).unwrap();
+    let err = fs::read(&outside).unwrap_err();
+    assert!(err.kind() == std::io::ErrorKind::PermissionDenied);
+    let root = sandbox::temporary_folder().unwrap();
+    let notice = desktop::resource_text("NOTICE-battle.txt").unwrap();
+    assert!(!notice.is_empty() && desktop::resource_text("../Info.plist").is_none());
+    let resource = std::env::current_exe().unwrap();
+    let png = resource
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("Resources/probe.png");
+    let image = fs::read(png).unwrap();
+    let path = format!("{}/Clipboard-001.png", root);
+    fs::write(&path, &image).unwrap();
+    let input = path.clone();
+    let dir = root.clone();
+    let jpg = std::thread::spawn(move || {
+        files::export(
+            &[input],
+            &dir,
+            &Export::Images {
+                format: Format::Jpeg,
+                max_edge: 120,
+                quality: 80,
+            },
+        )
+    })
+    .join()
+    .unwrap()
+    .unwrap();
+    assert!(
+        fs::read(format!("{}/Clipboard-001.jpg", jpg))
+            .unwrap()
+            .starts_with(&[255, 216])
+    );
+    let copy = files::export(&[path.clone()], &root, &Export::Numbered("Photo".to_string())).unwrap();
+    assert_eq!(fs::read(format!("{}/Photo-001.png", copy)).unwrap(), image);
+    let zip = files::export(&[copy, path.clone()], &root, &Export::Zip("Files".to_string())).unwrap();
+    assert!(fs::read(zip).unwrap().starts_with(b"PK"));
+    assert_eq!(fs::read(&path).unwrap(), image);
+    fs::remove_dir_all(root).unwrap();
+    println!(
+        "Sandbox: external read denied, bundled resources, private storage and all export modes passed"
+    );
+}
