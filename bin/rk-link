@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+extra=()
+if [[ -n ${RK_OBJECT:-} ]]; then extra+=("$RK_OBJECT"); fi
+exec /usr/bin/clang "$@" ${extra[@]+"${extra[@]}"} -framework AppKit -framework CoreGraphics -framework Foundation -lobjc

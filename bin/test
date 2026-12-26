@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+unset RK_OBJECT
+mkdir -p build
+bin/build examples/hello/src/main.rt build/hello
+bin/app build/hello build/Hello.app local.rattlekit.hello
+bin/build tests/check.rt build/probe
+cd build
+./probe
+test -s probe.png
+sips -g pixelWidth -g pixelHeight probe.png
+if otool -L probe | grep -qi 'libswift'; then echo "Unexpected Swift dependency"; exit 1; fi
+echo "RattleKit smoke test passed"

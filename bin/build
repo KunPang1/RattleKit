@@ -1,0 +1,18 @@
+#!/bin/bash
+# Usage: bin/build path/to/main.rt path/to/program
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+driver=${RATTLE_MAC:-$(command -v rattle-mac || true)}
+[[ -x "$driver" ]] || { echo 'Set RATTLE_MAC to the full path of rattle-mac.' >&2; exit 1; }
+[[ $# == 2 && -f $1 ]] || { echo "Usage: $0 MAIN.rt OUTPUT" >&2; exit 2; }
+mkdir -p "$(dirname "$2")"
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+main=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+work=$out.rk
+mkdir -p "$work"
+# The community driver splits crate paths on spaces. Keep roots relative.
+ln -sfn "$root/src" "$work/kit"
+ln -sfn "$(dirname "$main")" "$work/app"
+printf 'rattlekit kit/lib.rt std\nclient app/%s std rattlekit\n' "$(basename "$main")" > "$work/client.crates"
+export PATH="$root/bin:$PATH" CC=rk-link
+"$driver" "$work/client.crates" -o "$out" --work "$work/obj" --jobs 4

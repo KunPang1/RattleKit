@@ -1,0 +1,39 @@
+#!/bin/bash
+# Wrap a compiled Rattle program in a locally signed application.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+[[ $# -ge 3 && $# -le 4 && -f "$1" && -x "$1" && $2 == *.app ]] || {
+  echo "Usage: $0 EXECUTABLE OUTPUT.app BUNDLE_ID [ICON.icns]" >&2; exit 2;
+}
+exe=$(basename "$1")
+app=$2
+bundle=$3
+title=$(basename "$app" .app)
+plist=$app/Contents/Info.plist
+[[ "$bundle" =~ ^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$ ]] || { echo 'Invalid bundle ID' >&2; exit 2; }
+if [[ -e "$app" ]]; then
+  current=$(plutil -extract CFBundleIdentifier raw "$plist" 2>/dev/null || true)
+  [[ $current == "$bundle" ]] || { echo "Refusing to overwrite unrelated application" >&2; exit 1; }
+fi
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$1" "$app/Contents/MacOS/$exe"
+cp "$root/LICENSE" "$app/Contents/Resources/LICENSE-RattleKit.txt"
+cp "$root/NOTICE-battle.txt" "$app/Contents/Resources/"
+plutil -create xml1 "$plist"
+field() { plutil -insert "$1" -string "$2" "$plist"; }
+field CFBundleIdentifier "$bundle"
+field CFBundleExecutable "$exe"
+field CFBundleName "$title"
+field CFBundleDisplayName "$title"
+field CFBundlePackageType APPL
+field CFBundleShortVersionString 1.0
+field CFBundleVersion 1
+field LSMinimumSystemVersion 13.0
+plutil -insert NSHighResolutionCapable -bool YES "$plist"
+if [[ $# -eq 4 ]]; then
+  field CFBundleIconFile "$(basename "$4")"
+  cp "$4" "$app/Contents/Resources/"
+fi
+plutil -lint "$plist"
+codesign -fs - "$app"
+codesign --verify --strict "$app"

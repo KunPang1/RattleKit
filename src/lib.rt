@@ -1,0 +1,29 @@
+//! Single-window native macOS UI for Apple Silicon. See README for the event contract.
+#![dialect(Rust)]
+#![targets("aarch64-macos")]
+
+mod canvas;
+mod objc;
+mod window;
+pub use canvas::{Canvas, Color, fade};
+pub use objc::{Point, Rect, Size, rect};
+pub use window::{App, Event, Window, load_int, play, run, save_int, snapshot};
+
+pub fn pt(x: f64, y: f64) -> Point {
+    Point { x, y }
+}
+
+impl Rect {
+    pub fn contains(&self, p: Point) -> bool {
+        p.x >= self.origin.x
+            && p.y >= self.origin.y
+            && p.x < self.origin.x + self.size.w
+            && p.y < self.origin.y + self.size.h
+    }
+    pub fn center(&self) -> Point {
+        pt(
+            self.origin.x + self.size.w * 0.5,
+            self.origin.y + self.size.h * 0.5,
+        )
+    }
+}

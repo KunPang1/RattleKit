@@ -1,0 +1,144 @@
+// Adapted from battle, copyright 2026 midagedev. See NOTICE-battle.txt (MIT).
+//! AppKit through the Objective-C runtime. One declaration of `objc_msgSend` and of `class_addMethod` for each shape of
+//! arguments, as a cast of the function pointer would pass some of them wrongly.
+//!
+//! Names of classes, selectors and types end with a NUL: `class("NSView\0")`.
+
+pub type Id = *mut u8;
+pub type Sel = *const u8;
+pub const NIL: Id = std::ptr::null_mut();
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Size {
+    pub w: f64,
+    pub h: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub origin: Point,
+    pub size: Size,
+}
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect {
+        origin: Point { x, y },
+        size: Size { w, h },
+    }
+}
+
+unsafe extern "C" {
+    fn objc_getClass(name: *const u8) -> Id;
+    fn sel_registerName(name: *const u8) -> Sel;
+    fn objc_allocateClassPair(above: Id, name: *const u8, extra: usize) -> Id;
+    pub fn objc_registerClassPair(class: Id);
+    pub fn objc_autoreleasePoolPush() -> Id;
+    pub fn objc_autoreleasePoolPop(pool: Id);
+
+    #[link_name = "class_addMethod"]
+    pub fn add_draw(class: Id, sel: Sel, f: extern "C" fn(Id, Sel, Rect), types: *const u8) -> bool;
+    #[link_name = "class_addMethod"]
+    pub fn add_one(class: Id, sel: Sel, f: extern "C" fn(Id, Sel, Id), types: *const u8) -> bool;
+    #[link_name = "class_addMethod"]
+    pub fn add_flag(class: Id, sel: Sel, f: extern "C" fn(Id, Sel) -> bool, types: *const u8) -> bool;
+
+    #[link_name = "objc_msgSend"]
+    pub fn send(to: Id, sel: Sel) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_id(to: Id, sel: Sel, a: Id) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_real(to: Id, sel: Sel, a: f64) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_color(to: Id, sel: Sel, r: f64, g: f64, b: f64, a: f64) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_rect(to: Id, sel: Sel, a: Rect) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_rect_id(to: Id, sel: Sel, a: Rect, b: Id);
+    #[link_name = "objc_msgSend"]
+    pub fn send_int_id(to: Id, sel: Sel, a: usize, b: Id) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_id_flag(to: Id, sel: Sel, a: Id, b: bool) -> bool;
+    #[link_name = "objc_msgSend"]
+    pub fn get_rect(to: Id, sel: Sel) -> Rect;
+    #[link_name = "objc_msgSend"]
+    pub fn get_point(to: Id, sel: Sel) -> Point;
+    #[link_name = "objc_msgSend"]
+    pub fn get_flag(to: Id, sel: Sel) -> bool;
+    #[link_name = "objc_msgSend"]
+    pub fn get_int(to: Id, sel: Sel) -> isize;
+    /// `convertPoint:fromView:` and `toView:`.
+    #[link_name = "objc_msgSend"]
+    pub fn convert_point(to: Id, sel: Sel, at: Point, view: Id) -> Point;
+    /// `initWithContentRect:styleMask:backing:defer:`.
+    #[link_name = "objc_msgSend"]
+    pub fn new_window(to: Id, sel: Sel, frame: Rect, style: usize, backing: usize, wait: bool) -> Id;
+    /// `nextEventMatchingMask:untilDate:inMode:dequeue:`.
+    #[link_name = "objc_msgSend"]
+    pub fn next_event(to: Id, sel: Sel, mask: u64, until: Id, mode: Id, take: bool) -> Id;
+    fn CFStringCreateWithBytes(alloc: Id, bytes: *const u8, len: isize, encoding: u32, external: bool) -> Id;
+}
+/// Keep selector registration out of line.
+#[inline(never)]
+pub fn sel(name: &str) -> Sel {
+    debug_assert!(name.ends_with('\0'));
+    // SAFETY: the name ends with a NUL.
+    unsafe { sel_registerName(name.as_ptr()) }
+}
+
+/// A new class, not registered yet, for methods to be added to.
+pub fn subclass(above: &str, name: &str) -> Id {
+    debug_assert!(name.ends_with('\0'));
+    // SAFETY: the name ends with a NUL.
+    unsafe { objc_allocateClassPair(class(above), name.as_ptr(), 0) }
+}
+
+/// An `NSString`, released with the pool around the caller. Not copied into those that call it, as [`sel`].
+#[inline(never)]
+pub fn string(text: &str) -> Id {
+    // SAFETY: the bytes live through the call, and the string is the pool's from here on.
+    unsafe {
+        let made = CFStringCreateWithBytes(NIL, text.as_ptr(), text.len() as isize, 0x0800_0100, false);
+        send(made, sel("autorelease\0"))
+    }
+}
+
+pub fn class(name: &str) -> Id {
+    assert!(name.ends_with('\0'));
+    unsafe { objc_getClass(name.as_ptr()) }
+}
+
+unsafe extern "C" {
+    #[link_name = "objc_msgSend"]
+    pub fn void(obj: Id, s: Sel);
+    #[link_name = "objc_msgSend"]
+    pub fn put(obj: Id, s: Sel, val: Id);
+    #[link_name = "objc_msgSend"]
+    pub fn flag(obj: Id, s: Sel, val: bool);
+    #[link_name = "objc_msgSend"]
+    pub fn size(obj: Id, s: Sel, val: Size);
+    #[link_name = "objc_msgSend"]
+    pub fn policy(obj: Id, s: Sel, val: isize) -> bool;
+    #[link_name = "objc_msgSend"]
+    pub fn get_flag_id(obj: Id, s: Sel, arg: Id) -> bool;
+    #[link_name = "objc_msgSend"]
+    pub fn key_code(obj: Id, s: Sel) -> u16;
+    #[link_name = "objc_msgSend"]
+    pub fn measure(obj: Id, s: Sel, attrs: Id) -> Size;
+    #[link_name = "objc_msgSend"]
+    pub fn draw_text(obj: Id, s: Sel, pt: Point, attrs: Id);
+    #[link_name = "objc_msgSend"]
+    pub fn set_key(obj: Id, s: Sel, value: Id, key: Id);
+    #[link_name = "objc_msgSend"]
+    pub fn integer(obj: Id, s: Sel, key: Id) -> isize;
+    #[link_name = "objc_msgSend"]
+    pub fn set_integer(obj: Id, s: Sel, value: isize, key: Id);
+    #[link_name = "objc_msgSend"]
+    pub fn add_item(obj: Id, s: Sel, title: Id, action: Sel, key: Id) -> Id;
+    pub fn pthread_main_np() -> i32;
+}

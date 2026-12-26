@@ -1,0 +1,354 @@
+use crate::objc::*;
+use crate::pt;
+
+/// 0xRRGGBB is opaque. Use fade to set opacity without packing bytes by hand.
+pub type Color = u32;
+pub fn fade(rgb: Color, opacity: f64) -> Color {
+    let t = if opacity < 0.0 {
+        0.0
+    } else if opacity > 1.0 {
+        1.0
+    } else {
+        opacity
+    };
+    (rgb & 0xffffff) | (((255.5 - t * 255.0) as u32) << 24)
+}
+fn rgba(c: Color) -> [f64; 4] {
+    [
+        ((c >> 16) & 255) as f64 / 255.0,
+        ((c >> 8) & 255) as f64 / 255.0,
+        (c & 255) as f64 / 255.0,
+        1.0 - (c >> 24) as f64 / 255.0,
+    ]
+}
+
+enum Op {
+    Box(Rect, f64, Color, f64),
+    Oval(Rect, Color, f64),
+    Path(Vec<Point>, Color, f64),
+    Linear(Point, Point, Vec<Color>),
+    Glow(Point, f64, Color),
+    ClipRound(Rect, f64),
+    ClipPolygon(Vec<Point>),
+    Text(String, Point, f64, Color, bool, f64),
+    Push(Point, f64, f64),
+    Clip(Rect, bool),
+    Pop,
+}
+
+/// An owned display list, so AppKit never has to borrow the caller's state.
+pub struct Canvas {
+    ops: Vec<Op>,
+    depth: usize,
+    pub width: f64,
+    pub height: f64,
+}
+impl Canvas {
+    pub fn new(width: f64, height: f64) -> Self {
+        Self {
+            ops: Vec::new(),
+            depth: 0,
+            width,
+            height,
+        }
+    }
+    pub fn fill(&mut self, area: Rect, radius: f64, color: Color) {
+        self.ops.push(Op::Box(area, radius, color, 0.0));
+    }
+    pub fn border(&mut self, area: Rect, radius: f64, color: Color, width: f64) {
+        if width > 0.0 {
+            self.ops.push(Op::Box(area, radius, color, width));
+        }
+    }
+    pub fn ellipse(&mut self, area: Rect, color: Color, width: f64) {
+        self.ops.push(Op::Oval(area, color, width));
+    }
+    pub fn disk(&mut self, c: Point, r: f64, color: Color) {
+        self.ellipse(square(c, r), color, 0.0);
+    }
+    pub fn ring(&mut self, c: Point, r: f64, color: Color, width: f64) {
+        self.ellipse(square(c, r), color, width);
+    }
+    pub fn line(&mut self, points: &[Point], color: Color, width: f64) {
+        if points.len() >= 2 && width > 0.0 {
+            self.ops.push(Op::Path(points.to_vec(), color, width));
+        }
+    }
+    pub fn polygon(&mut self, points: &[Point], color: Color) {
+        if points.len() >= 3 {
+            self.ops.push(Op::Path(points.to_vec(), color, 0.0));
+        }
+    }
+    pub fn gradient(&mut self, area: Rect, top: Color, bottom: Color) {
+        self.clip(area, false);
+        self.linear_gradient(area.origin, pt(area.origin.x, area.origin.y + area.size.h), &[top, bottom]);
+        self.pop();
+    }
+    /// Fill the current clip with evenly spaced colors, extending the end colors.
+    pub fn linear_gradient(&mut self, from: Point, to: Point, colors: &[Color]) {
+        if colors.len() >= 2 && from != to {
+            self.ops.push(Op::Linear(from, to, colors.to_vec()));
+        }
+    }
+    pub fn glow(&mut self, center: Point, radius: f64, color: Color) {
+        if radius > 0.0 {
+            self.ops.push(Op::Glow(center, radius, color));
+        }
+    }
+    /// Anchor 0 = left, 0.5 = centered, 1 = right. Always vertically centered.
+    pub fn label(&mut self, text: &str, pos: Point, size: f64, color: Color, bold: bool, anchor: f64) {
+        self.ops
+            .push(Op::Text(text.to_string(), pos, size, color, bold, anchor));
+    }
+    pub fn text(&mut self, text: &str, at: Point, size: f64, color: Color) {
+        self.label(text, at, size, color, false, 0.5);
+    }
+    pub fn button(&mut self, area: Rect, title: &str, bg: Color, fg: Color) {
+        self.fill(area, 12.0, bg);
+        self.label(title, area.center(), 16.0, fg, true, 0.5);
+    }
+    /// Push a local coordinate system. Positive radians turn clockwise.
+    pub fn push(&mut self, origin: Point, radians: f64, scale: f64) {
+        self.ops.push(Op::Push(origin, radians, scale));
+        self.depth += 1;
+    }
+    pub fn clip(&mut self, area: Rect, oval: bool) {
+        self.ops.push(Op::Clip(area, oval));
+        self.depth += 1;
+    }
+    pub fn clip_round(&mut self, area: Rect, radius: f64) {
+        self.ops.push(Op::ClipRound(area, radius));
+        self.depth += 1;
+    }
+    pub fn clip_polygon(&mut self, points: &[Point]) {
+        assert!(points.len() >= 3);
+        self.ops.push(Op::ClipPolygon(points.to_vec()));
+        self.depth += 1;
+    }
+    pub fn pop(&mut self) {
+        assert!(self.depth > 0);
+        self.depth -= 1;
+        self.ops.push(Op::Pop);
+    }
+}
+fn square(p: Point, r: f64) -> Rect {
+    rect(p.x - r, p.y - r, 2.0 * r, 2.0 * r)
+}
+
+unsafe extern "C" {
+    fn CGContextSaveGState(c: Id);
+    fn CGContextRestoreGState(c: Id);
+    fn CGContextSetRGBFillColor(c: Id, r: f64, g: f64, b: f64, a: f64);
+    fn CGContextSetFillColorSpace(c: Id, space: Id);
+    fn CGContextSetStrokeColorSpace(c: Id, space: Id);
+    fn CGContextSetFillColor(c: Id, components: *const f64);
+    fn CGContextSetStrokeColor(c: Id, components: *const f64);
+    fn CGContextSetLineWidth(c: Id, width: f64);
+    fn CGContextSetLineJoin(c: Id, join: i32);
+    fn CGContextSetLineCap(c: Id, cap: i32);
+    fn CGContextAddRect(c: Id, r: Rect);
+    fn CGContextAddEllipseInRect(c: Id, r: Rect);
+    fn CGContextBeginPath(c: Id);
+    fn CGContextMoveToPoint(c: Id, x: f64, y: f64);
+    fn CGContextAddLineToPoint(c: Id, x: f64, y: f64);
+    fn CGContextFillPath(c: Id);
+    fn CGContextStrokePath(c: Id);
+    fn CGContextAddPath(c: Id, path: Id);
+    fn CGPathCreateWithRoundedRect(r: Rect, rx: f64, ry: f64, transform: Id) -> Id;
+    fn CGPathRelease(path: Id);
+    fn CGContextTranslateCTM(c: Id, x: f64, y: f64);
+    fn CGContextScaleCTM(c: Id, x: f64, y: f64);
+    fn CGContextRotateCTM(c: Id, radians: f64);
+    fn CGContextClip(c: Id);
+    fn CGGradientCreateWithColorComponents(
+        space: Id,
+        components: *const f64,
+        locations: *const f64,
+        count: usize,
+    ) -> Id;
+    fn CGGradientRelease(g: Id);
+    fn CGContextDrawLinearGradient(c: Id, g: Id, start: Point, end: Point, options: u32);
+    fn CGContextDrawRadialGradient(
+        c: Id,
+        g: Id,
+        start: Point,
+        inner: f64,
+        end: Point,
+        outer: f64,
+        options: u32,
+    );
+}
+
+fn box_path(c: Id, r: Rect, radius: f64) {
+    unsafe {
+        CGContextBeginPath(c);
+        if radius > 0.0 {
+            let path = CGPathCreateWithRoundedRect(r, radius, radius, NIL);
+            if !path.is_null() {
+                CGContextAddPath(c, path);
+                CGPathRelease(path);
+            }
+        } else {
+            CGContextAddRect(c, r);
+        }
+    }
+}
+fn point_path(c: Id, pts: &[Point]) {
+    unsafe {
+        CGContextBeginPath(c);
+        CGContextMoveToPoint(c, pts[0].x, pts[0].y);
+        for i in 1..pts.len() {
+            CGContextAddLineToPoint(c, pts[i].x, pts[i].y);
+        }
+    }
+}
+
+fn paint(c: Id, color: Color, width: f64) {
+    let v = rgba(color);
+    unsafe {
+        if width > 0.0 {
+            CGContextSetLineWidth(c, width);
+            CGContextSetStrokeColor(c, v.as_ptr());
+            CGContextStrokePath(c);
+        } else {
+            CGContextSetFillColor(c, v.as_ptr());
+            CGContextFillPath(c);
+        }
+    }
+}
+
+// Only called by the flipped NSView's drawRect on the main thread.
+pub(crate) fn render(scene: &Canvas, bounds: Rect) {
+    unsafe {
+        let c = send(
+            send(class("NSGraphicsContext\0"), sel("currentContext\0")),
+            sel("CGContext\0"),
+        );
+        if c.is_null() {
+            return;
+        }
+        let scale = fit(bounds, scene.width, scene.height);
+        CGContextSaveGState(c);
+        CGContextSetRGBFillColor(c, 0.045, 0.06, 0.12, 1.0);
+        CGContextAddRect(c, bounds);
+        CGContextFillPath(c);
+        CGContextTranslateCTM(
+            c,
+            (bounds.size.w - scene.width * scale) / 2.0,
+            (bounds.size.h - scene.height * scale) / 2.0,
+        );
+        CGContextScaleCTM(c, scale, scale);
+        CGContextAddRect(c, rect(0.0, 0.0, scene.width, scene.height));
+        CGContextClip(c);
+        CGContextSetLineJoin(c, 1);
+        CGContextSetLineCap(c, 1);
+        // Borrow the AppKit sRGB space so shapes and NSColor text share one palette.
+        let cs = send(send(class("NSColorSpace\0"), sel("sRGBColorSpace\0")), sel("CGColorSpace\0"));
+        CGContextSetFillColorSpace(c, cs);
+        CGContextSetStrokeColorSpace(c, cs);
+        for op in &scene.ops {
+            match op {
+                Op::Box(r, k, col, w) => {
+                    box_path(c, *r, *k);
+                    paint(c, *col, *w);
+                }
+                Op::Oval(r, col, w) => {
+                    CGContextBeginPath(c);
+                    CGContextAddEllipseInRect(c, *r);
+                    paint(c, *col, *w);
+                }
+                Op::Path(pts, col, w) => {
+                    point_path(c, pts);
+                    paint(c, *col, *w);
+                }
+                Op::ClipRound(r, radius) => {
+                    CGContextSaveGState(c);
+                    box_path(c, *r, *radius);
+                    CGContextClip(c);
+                }
+                Op::ClipPolygon(pts) => {
+                    CGContextSaveGState(c);
+                    point_path(c, pts);
+                    CGContextClip(c);
+                }
+                Op::Linear(from, to, colors) => {
+                    let mut values = Vec::with_capacity(colors.len() * 4);
+                    for color in colors {
+                        values.extend_from_slice(&rgba(*color));
+                    }
+                    let g = CGGradientCreateWithColorComponents(cs, values.as_ptr(), std::ptr::null(), colors.len());
+                    if !g.is_null() {
+                        CGContextDrawLinearGradient(c, g, *from, *to, 3);
+                        CGGradientRelease(g);
+                    }
+                }
+                Op::Glow(center, radius, color) => {
+                    let a = rgba(*color);
+                    let values = [a[0], a[1], a[2], a[3], a[0], a[1], a[2], 0.0];
+                    let g = CGGradientCreateWithColorComponents(cs, values.as_ptr(), std::ptr::null(), 2);
+                    if !g.is_null() {
+                        CGContextDrawRadialGradient(c, g, *center, 0.0, *center, *radius, 0);
+                        CGGradientRelease(g);
+                    }
+                }
+                Op::Text(value, pos, sz, color, bold, anchor) => {
+                    let v = rgba(*color);
+                    let fg = send_color(
+                        class("NSColor\0"),
+                        sel("colorWithSRGBRed:green:blue:alpha:\0"),
+                        v[0],
+                        v[1],
+                        v[2],
+                        v[3],
+                    );
+                    let font = send_real(
+                        class("NSFont\0"),
+                        sel(if *bold {
+                            "boldSystemFontOfSize:\0"
+                        } else {
+                            "systemFontOfSize:\0"
+                        }),
+                        *sz,
+                    );
+                    let attrs = send(class("NSMutableDictionary\0"), sel("dictionary\0"));
+                    set_key(attrs, sel("setObject:forKey:\0"), font, string("NSFont"));
+                    set_key(attrs, sel("setObject:forKey:\0"), fg, string("NSColor"));
+                    let text = string(value);
+                    let m = measure(text, sel("sizeWithAttributes:\0"), attrs);
+                    draw_text(
+                        text,
+                        sel("drawAtPoint:withAttributes:\0"),
+                        pt(pos.x - m.w * *anchor, pos.y - m.h * 0.5),
+                        attrs,
+                    );
+                }
+                Op::Push(origin, angle, k) => {
+                    CGContextSaveGState(c);
+                    CGContextTranslateCTM(c, origin.x, origin.y);
+                    CGContextRotateCTM(c, *angle);
+                    CGContextScaleCTM(c, *k, *k);
+                }
+                Op::Clip(r, oval) => {
+                    CGContextSaveGState(c);
+                    CGContextBeginPath(c);
+                    if *oval {
+                        CGContextAddEllipseInRect(c, *r);
+                    } else {
+                        CGContextAddRect(c, *r);
+                    }
+                    CGContextClip(c);
+                }
+                Op::Pop => CGContextRestoreGState(c),
+            }
+        }
+        for _ in 0..scene.depth {
+            CGContextRestoreGState(c);
+        }
+        CGContextRestoreGState(c);
+    }
+}
+pub(crate) fn fit(bounds: Rect, w: f64, h: f64) -> f64 {
+    let sx = bounds.size.w / w;
+    let sy = bounds.size.h / h;
+    if sx < sy { sx } else { sy }
+}
