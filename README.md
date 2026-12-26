@@ -97,6 +97,28 @@ Use `desktop::choose_files_at` or drag and drop to obtain user-selected paths fo
 - Use `snapshot(window, &mut app, "example.png")` in place of `run` to save the first frame in a graphical session. Initialize once per process. Exit codes are 0 for success, 2 for invalid dimensions or thread, 3 for view registration failure, 4 for window creation failure and 5 for image write failure.
 - `play` plays a named system sound. `load_int` and `save_int` use the app's `NSUserDefaults`. Missing keys return 0. Give each app its own bundle ID.
 
+### Multiple windows
+
+Use [`rattlekit::windows`](src/windows.rt) for multiple independent AppKit canvases. Call `windows::run("Example", &mut app)` once on the main thread. The [working example](tests/windows.rt) moves and resizes a window, shows a transparent overlay, then minimizes, restores and closes a window.
+
+```rust
+use rattlekit::{pt, rect, windows::{Desktop, Spec}};
+
+// In MultiApp::setup, return a Vec<Spec>. The vector index is the window ID.
+let mut tank = Spec::new("Water", rect(400.0, 210.0, 320.0, 220.0));
+tank.min.w = 170.0;
+let trail = Spec::overlay(rect(0.0, 0.0, 64.0, 64.0));
+
+// In event or tick, map a point in window 0 to window 1.
+let screen = desktop.to_screen(0, pt(45.0, 80.0));
+let local = desktop.from_screen(1, screen);
+```
+
+- Implement `MultiApp::setup`, `event`, `tick` and `draw`. Each visible window gets its own canvas. The clock uses elapsed seconds. `frame_rate` defaults to 30 and is clamped to 1–120. Check `active()` to throttle background animation.
+- `Change::Input` carries mouse or key events. `Change::Frame` reports initial content bounds and subsequent geometry changes. `Change::Minimized(bool)` reports completed transitions. `Change::Closed` retires the ID. The loop exits when all regular windows close or `finished()` returns true.
+- `frame`, `place` and `visible_area` use points from the primary screen's top left, with positive Y downward. Content frames exclude title bars. Coordinates may be negative. Use `limits` to update size constraints, `set_title`, `show`, `focus`, `minimize` and `close` to manage windows.
+- `Spec::overlay` creates a hidden, transparent canvas that floats above windows, passes clicks through and hides on deactivation. Call `show(id, true)` to reveal it. All operations target the app's own windows and need no screen capture or Accessibility permission.
+
 ## Canvas
 
 Each call to `draw` records a complete frame in [Canvas](src/canvas.rt). AppKit can replay the drawing commands without borrowing your application's state.
@@ -187,7 +209,7 @@ Run `tests/ocr.sh` to test the worker and measure warm-up, full-frame, cropped a
 
 ## Scope and credits
 
-There is one primary canvas per process. Native helper windows support multiple pins, selection overlays and one markup editor. Drawn buttons lack individual accessibility nodes. General multi-document windows and Metal rendering are outside the current scope.
+Use `run` for one canvas or `windows::run` for a set of independent windows. Native helper windows support multiple pins, selection overlays and one markup editor. Drawn buttons lack individual accessibility nodes. General multi-document windows and Metal rendering are outside the current scope.
 
 Rattle compiles the app and library from `.rt` files written in its Rust dialect. The system interface uses the Objective-C runtime, the C ABI and platform support from the toolchain. The GUI build has no formal proof.
 

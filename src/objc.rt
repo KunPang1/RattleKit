@@ -27,7 +27,7 @@ pub struct Rect {
     pub origin: Point,
     pub size: Size,
 }
-pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+pub const fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect {
         origin: Point { x, y },
         size: Size { w, h },

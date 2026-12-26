@@ -1,0 +1,491 @@
+//! Independent AppKit canvases with stable indices and a shared point space.
+//! Run once on the main thread. Events are queued across the Objective-C ABI.
+use crate::canvas::{Canvas, render};
+use crate::objc::*;
+use crate::{Event, pt};
+use std::sync::Mutex;
+use std::time::Instant;
+unsafe extern "C" {
+    fn rk_visible_area() -> Rect;
+    fn rk_window_bounds(window: Id) -> Rect;
+    fn rk_place_window(window: Id, bounds: Rect);
+    fn rk_make_window(view: Id, title: Id, bounds: Rect, overlay: bool) -> Id;
+    fn rk_free_window(window: Id);
+    fn rk_closed(window: Id) -> bool;
+    fn CGContextClearRect(ctx: Id, r: Rect);
+}
+/// Content geometry in desktop points. A new regular window starts at a
+/// fixed size. Set min/max independently to allow resizing along either axis.
+pub struct Spec {
+    pub title: String,
+    pub frame: Rect,
+    pub min: Size,
+    pub max: Size,
+    pub overlay: bool,
+    pub visible: bool,
+}
+impl Spec {
+    pub fn new(title: &str, frame: Rect) -> Self {
+        Self {
+            title: title.to_string(),
+            frame,
+            min: frame.size,
+            max: frame.size,
+            overlay: false,
+            visible: true,
+        }
+    }
+    /// An initially hidden, borderless, transparent, mouse-transparent canvas.
+    pub fn overlay(frame: Rect) -> Self {
+        let mut spec = Self::new("", frame);
+        spec.overlay = true;
+        spec.visible = false;
+        spec
+    }
+}
+#[derive(Clone, Copy, Debug)]
+/// Frame and minimization are sampled before each batch of input. A close
+/// is terminal and does not renumber the other windows.
+pub enum Change {
+    Input(Event),
+    Frame(Rect),
+    Minimized(bool),
+    Closed,
+}
+/// One model drives all windows on the main thread. The index into the
+/// initial setup vector identifies a window throughout its lifetime.
+pub trait MultiApp {
+    fn setup(&mut self, visible: Rect) -> Vec<Spec>;
+    fn event(&mut self, windows: &mut Desktop, id: usize, change: Change);
+    fn tick(&mut self, windows: &mut Desktop, seconds: f64);
+    fn draw(&self, windows: &Desktop, id: usize, canvas: &mut Canvas);
+    fn finished(&self) -> bool {
+        false
+    }
+    fn frame_rate(&self) -> u32 {
+        30
+    }
+}
+struct Slot {
+    win: Id,
+    view: Id,
+    bounds: Rect,
+    reported: Rect,
+    mini: bool,
+    shown: bool,
+    closed: bool,
+    overlay: bool,
+    min: Size,
+    max: Size,
+}
+pub struct Desktop {
+    slots: Vec<Slot>,
+}
+fn valid(s: Size) -> bool {
+    s.w >= 1.0 && s.h >= 1.0 && s.w <= 16384.0 && s.h <= 16384.0
+}
+fn fits(r: Rect) -> bool {
+    valid(r.size) && r.origin.x.abs() < 1.0e7 && r.origin.y.abs() < 1.0e7
+}
+impl Desktop {
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+    /// Use for throttling animations when another application has focus.
+    pub fn active(&self) -> bool {
+        unsafe {
+            get_flag(
+                send(class("NSApplication\0"), sel("sharedApplication\0")),
+                sel("isActive\0"),
+            )
+        }
+    }
+    /// Usable bounds of the current main screen, in global desktop points.
+    pub fn visible_area(&self) -> Rect {
+        unsafe { rk_visible_area() }
+    }
+    /// Content rectangle, excluding title bar. The primary screen's top
+    /// left is (0, 0). Other displays can have negative coordinates.
+    pub fn frame(&self, id: usize) -> Rect {
+        self.slots[id].bounds
+    }
+    pub fn minimized(&self, id: usize) -> bool {
+        self.slots[id].mini
+    }
+    /// Ordered in, neither closed nor minimized. Occlusion is not tested.
+    pub fn visible(&self, id: usize) -> bool {
+        let s = &self.slots[id];
+        s.shown && !s.mini && !s.closed
+    }
+    pub fn to_screen(&self, id: usize, p: Point) -> Point {
+        let o = self.frame(id).origin;
+        pt(o.x + p.x, o.y + p.y)
+    }
+    pub fn from_screen(&self, id: usize, p: Point) -> Point {
+        let o = self.frame(id).origin;
+        pt(p.x - o.x, p.y - o.y)
+    }
+    pub fn set_title(&mut self, id: usize, title: &str) {
+        unsafe {
+            put(self.slots[id].win, sel("setTitle:\0"), string(title));
+        }
+    }
+    pub fn limits(&mut self, id: usize, min: Size, max: Size) -> bool {
+        let s = &mut self.slots[id];
+        if s.closed || s.overlay || !valid(min) || !valid(max) || min.w > max.w || min.h > max.h {
+            return false;
+        }
+        s.min = min;
+        s.max = max;
+        unsafe {
+            size(
+                s.win,
+                sel("setContentMaxSize:\0"),
+                Size {
+                    w: 16384.0,
+                    h: 16384.0,
+                },
+            );
+            size(s.win, sel("setContentMinSize:\0"), min);
+            size(s.win, sel("setContentMaxSize:\0"), max);
+        }
+        true
+    }
+    /// Apply a content rectangle. The system may round its coordinates.
+    /// Regular windows clamp to the configured limits. Read frame() for the result.
+    pub fn place(&mut self, id: usize, mut r: Rect) -> bool {
+        let s = &mut self.slots[id];
+        if s.closed || !fits(r) {
+            return false;
+        }
+        if !s.overlay {
+            r.size.w = r.size.w.clamp(s.min.w, s.max.w);
+            r.size.h = r.size.h.clamp(s.min.h, s.max.h);
+        }
+        unsafe {
+            rk_place_window(s.win, r);
+            s.bounds = rk_window_bounds(s.win);
+        }
+        true
+    }
+    pub fn show(&mut self, id: usize, visible: bool) {
+        let s = &mut self.slots[id];
+        if s.closed || s.shown == visible {
+            return;
+        }
+        s.shown = visible;
+        unsafe {
+            put(
+                s.win,
+                sel(if visible { "orderFront:\0" } else { "orderOut:\0" }),
+                NIL,
+            );
+        }
+    }
+    pub fn focus(&mut self, id: usize) {
+        if self.slots[id].overlay || self.slots[id].closed {
+            return;
+        }
+        self.show(id, true);
+        self.minimize(id, false);
+        unsafe {
+            put(self.slots[id].win, sel("makeKeyAndOrderFront:\0"), NIL);
+        }
+    }
+    /// Asynchronous. Wait for Change::Minimized to observe completion.
+    pub fn minimize(&mut self, id: usize, mini: bool) {
+        let s = &self.slots[id];
+        if !s.closed && !s.overlay && s.shown {
+            unsafe {
+                if get_flag(s.win, sel("isMiniaturized\0")) != mini {
+                    put(
+                        s.win,
+                        sel(if mini {
+                            "miniaturize:\0"
+                        } else {
+                            "deminiaturize:\0"
+                        }),
+                        NIL,
+                    );
+                }
+            }
+        }
+    }
+    pub fn close(&mut self, id: usize) {
+        if !self.slots[id].closed {
+            unsafe {
+                void(self.slots[id].win, sel("close\0"));
+            }
+        }
+    }
+}
+static FRAMES: Mutex<Vec<Option<Canvas>>> = Mutex::new(Vec::new());
+static INPUT: Mutex<Vec<(usize, Change)>> = Mutex::new(Vec::new());
+fn index(view: Id) -> usize {
+    unsafe { get_int(view, sel("tag\0")) as usize }
+}
+extern "C" fn yes(_: Id, _: Sel) -> bool {
+    true
+}
+extern "C" fn first(_: Id, _: Sel, _: Id) -> bool {
+    true
+}
+extern "C" fn draw(view: Id, _: Sel) {
+    let id = index(view);
+    let old = FRAMES.lock().unwrap().get_mut(id).and_then(|v| v.take());
+    if let Some(canvas) = old {
+        unsafe {
+            let b = get_rect(view, sel("bounds\0"));
+            if canvas.transparent {
+                let ctx = send(
+                    send(class("NSGraphicsContext\0"), sel("currentContext\0")),
+                    sel("CGContext\0"),
+                );
+                if !ctx.is_null() {
+                    CGContextClearRect(ctx, b);
+                }
+            }
+            if valid(b.size) {
+                render(&canvas, b);
+            }
+        }
+        if let Some(slot) = FRAMES.lock().unwrap().get_mut(id) {
+            *slot = Some(canvas);
+        }
+    }
+}
+extern "C" fn input(view: Id, action: Sel, e: Id) {
+    unsafe {
+        let event = if action == sel("keyDown:\0") {
+            Event::Key {
+                code: key_code(e, sel("keyCode\0")),
+                shift: get_int(e, sel("modifierFlags\0")) & 131072 != 0,
+                repeat: get_flag(e, sel("isARepeat\0")),
+            }
+        } else {
+            let p = convert_point(
+                view,
+                sel("convertPoint:fromView:\0"),
+                get_point(e, sel("locationInWindow\0")),
+                NIL,
+            );
+            if action == sel("mouseDown:\0") {
+                Event::Down(p)
+            } else if action == sel("mouseUp:\0") {
+                Event::Up(p)
+            } else if action == sel("mouseDragged:\0") {
+                Event::Drag(p)
+            } else {
+                Event::Move(p)
+            }
+        };
+        let id = index(view);
+        INPUT.lock().unwrap().push((id, Change::Input(event)));
+    }
+}
+fn register() -> Id {
+    let cls = subclass("NSControl\0", "RKMultiCanvas_01\0");
+    if cls.is_null() {
+        return NIL;
+    }
+    unsafe {
+        let mut ok = add_draw(
+            cls,
+            sel("drawRect:\0"),
+            draw,
+            "v@:{CGRect={CGPoint=dd}{CGSize=dd}}\0".as_ptr(),
+        );
+        for name in ["isFlipped\0", "acceptsFirstResponder\0"] {
+            ok &= add_flag(cls, sel(name), yes, "B@:\0".as_ptr());
+        }
+        ok &= add_bool(cls, sel("acceptsFirstMouse:\0"), first, "B@:@\0".as_ptr());
+        for name in [
+            "mouseDown:\0",
+            "mouseDragged:\0",
+            "mouseUp:\0",
+            "mouseMoved:\0",
+            "keyDown:\0",
+        ] {
+            ok &= add_one(cls, sel(name), input, "v@:@\0".as_ptr());
+        }
+        if !ok {
+            return NIL;
+        }
+        objc_registerClassPair(cls);
+    }
+    cls
+}
+impl Desktop {
+    fn add(&mut self, cls: Id, spec: Spec) -> bool {
+        if !fits(spec.frame)
+            || !valid(spec.min)
+            || !valid(spec.max)
+            || spec.min.w > spec.max.w
+            || spec.min.h > spec.max.h
+        {
+            return false;
+        }
+        let id = self.len();
+        unsafe {
+            let view = send_rect(
+                send(cls, sel("alloc\0")),
+                sel("initWithFrame:\0"),
+                rect(0.0, 0.0, spec.frame.size.w, spec.frame.size.h),
+            );
+            if view.is_null() {
+                return false;
+            }
+            number(view, sel("setTag:\0"), id as isize);
+            FRAMES.lock().unwrap().push(None);
+            let win = rk_make_window(view, string(&spec.title), spec.frame, spec.overlay);
+            void(view, sel("release\0"));
+            if win.is_null() {
+                return false;
+            }
+            self.slots.push(Slot {
+                win,
+                view,
+                mini: false,
+                bounds: spec.frame,
+                reported: Rect::default(),
+                closed: false,
+                overlay: spec.overlay,
+                shown: false,
+                min: spec.min,
+                max: spec.max,
+            });
+        }
+        if !spec.overlay {
+            self.limits(id, spec.min, spec.max);
+        }
+        self.place(id, spec.frame);
+        self.show(id, spec.visible);
+        true
+    }
+    fn changes(&mut self) -> Vec<(usize, Change)> {
+        let mut changes = Vec::new();
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            if s.closed {
+                continue;
+            }
+            unsafe {
+                if rk_closed(s.win) {
+                    s.closed = true;
+                    changes.push((i, Change::Closed));
+                    continue;
+                }
+                let mini = get_flag(s.win, sel("isMiniaturized\0"));
+                if s.mini != mini {
+                    s.mini = mini;
+                    changes.push((i, Change::Minimized(mini)));
+                }
+                if !mini {
+                    s.bounds = rk_window_bounds(s.win);
+                    if s.bounds != s.reported {
+                        s.reported = s.bounds;
+                        changes.push((i, Change::Frame(s.bounds)));
+                    }
+                }
+            }
+        }
+        changes.append(&mut *INPUT.lock().unwrap());
+        changes
+    }
+}
+fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop) {
+    let clock = Instant::now();
+    let mode = string("kCFRunLoopDefaultMode");
+    let mut next = 0.0;
+    while !state.finished() {
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let changes = desk.changes();
+            let now = clock.elapsed().as_nanos() as f64 / 1000000000.0;
+            if !changes.is_empty() || now >= next {
+                for (id, event) in changes {
+                    state.event(desk, id, event);
+                }
+                if !desk.slots.iter().any(|s| !s.closed && !s.overlay) || state.finished() {
+                    objc_autoreleasePoolPop(pool);
+                    break;
+                }
+                state.tick(desk, now);
+                for (i, s) in desk.slots.iter().enumerate() {
+                    if !desk.visible(i) || !valid(s.bounds.size) {
+                        continue;
+                    }
+                    let mut c = Canvas::new(s.bounds.size.w, s.bounds.size.h);
+                    c.transparent = s.overlay;
+                    c.dark = crate::desktop::dark(s.view);
+                    state.draw(desk, i, &mut c);
+                    FRAMES.lock().unwrap()[i] = Some(c);
+                    flag(s.view, sel("setNeedsDisplay:\0"), true);
+                    void(s.view, sel("displayIfNeeded\0"));
+                }
+                next = now + 1.0 / state.frame_rate().clamp(1, 120) as f64;
+            }
+            let wait = (next - clock.elapsed().as_nanos() as f64 / 1000000000.0).clamp(0.0, 0.05);
+            let until = send_real(class("NSDate\0"), sel("dateWithTimeIntervalSinceNow:\0"), wait);
+            let e = next_event(
+                app,
+                sel("nextEventMatchingMask:untilDate:inMode:dequeue:\0"),
+                u64::MAX,
+                until,
+                mode,
+                true,
+            );
+            if !e.is_null() {
+                put(app, sel("sendEvent:\0"), e);
+            }
+            void(app, sel("updateWindows\0"));
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+}
+/// Run one multi-window application per process. The indices returned by
+/// setup remain stable even if an individual window closes.
+pub fn run<A: MultiApp>(title: &str, state: &mut A) -> u8 {
+    unsafe {
+        if pthread_main_np() == 0 {
+            return 2;
+        }
+        let pool = objc_autoreleasePoolPush();
+        let app = send(class("NSApplication\0"), sel("sharedApplication\0"));
+        policy(app, sel("setActivationPolicy:\0"), 0);
+        crate::window::menu(app, title);
+        void(app, sel("finishLaunching\0"));
+        let cls = register();
+        let mut desk = Desktop { slots: Vec::new() };
+        let mut status = 0;
+        if cls.is_null() {
+            status = 3;
+        } else {
+            let specs = state.setup(desk.visible_area());
+            if specs.is_empty() {
+                status = 2;
+            }
+            for spec in specs {
+                if !desk.add(cls, spec) {
+                    status = 4;
+                    break;
+                }
+            }
+            if status == 0 {
+                if let Some(id) = desk.slots.iter().position(|s| s.shown && !s.overlay) {
+                    desk.focus(id);
+                    flag(app, sel("activateIgnoringOtherApps:\0"), true);
+                    pump(app, state, &mut desk);
+                } else {
+                    status = 2;
+                }
+            }
+        }
+        for s in desk.slots {
+            rk_free_window(s.win);
+        }
+        FRAMES.lock().unwrap().clear();
+        INPUT.lock().unwrap().clear();
+        objc_autoreleasePoolPop(pool);
+        status
+    }
+}

@@ -10,6 +10,7 @@ pub mod quicklook;
 pub mod sandbox;
 pub mod tools;
 mod window;
+pub mod windows;
 mod zip;
 pub use canvas::{Canvas, Color, fade};
 pub use objc::{Point, Rect, Size, rect};

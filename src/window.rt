@@ -193,7 +193,7 @@ fn register_view() -> Id {
     }
     cls
 }
-fn menu(app: Id, title: &str) {
+pub(crate) fn menu(app: Id, title: &str) {
     unsafe {
         let bar = send(class("NSMenu\0"), sel("new\0"));
         let item = send(class("NSMenuItem\0"), sel("new\0"));

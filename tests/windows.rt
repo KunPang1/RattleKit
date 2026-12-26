@@ -1,0 +1,102 @@
+#![dialect(Rust)]
+use rattlekit::{
+    Canvas, Event, Rect, Size, pt, rect,
+    windows::{self, Change, Desktop, MultiApp, Spec},
+};
+struct Example {
+    phase: u8,
+    seen: usize,
+    frames: usize,
+    at: f64,
+}
+impl MultiApp for Example {
+    fn setup(&mut self, a: Rect) -> Vec<Spec> {
+        let p = a.center();
+        let mut b = Spec::new("B", rect(p.x + 25.0, p.y - 80.0, 240.0, 150.0));
+        b.min = Size { w: 150.0, h: 150.0 };
+        vec![
+            Spec::new("A", rect(p.x - 265.0, p.y - 80.0, 240.0, 150.0)),
+            b,
+            Spec::overlay(rect(p.x - 25.0, p.y, 50.0, 50.0)),
+        ]
+    }
+    fn event(&mut self, _: &mut Desktop, i: usize, e: Change) {
+        match e {
+            Change::Frame(_) => self.frames += 1,
+            Change::Minimized(on) if i == 1 => self.seen |= if on { 1 } else { 2 },
+            Change::Closed if i == 1 => self.seen |= 4,
+            Change::Input(Event::Key { code: 53, .. }) => self.phase = 6,
+            _ => {}
+        }
+    }
+    fn tick(&mut self, w: &mut Desktop, t: f64) {
+        assert!(t < 12.0);
+        if t < self.at {
+            return;
+        }
+        match self.phase {
+            0 => {
+                assert_eq!(w.len(), 3);
+                let p = w.to_screen(0, pt(120.0, 25.0));
+                assert_eq!(w.from_screen(0, p), pt(120.0, 25.0));
+                assert_eq!(w.from_screen(1, p), pt(-170.0, 25.0));
+                let mut f = w.frame(1);
+                f.origin.y += 18.0;
+                f.size.w = 180.0;
+                assert!(w.place(1, f));
+                assert_eq!(w.frame(1), f);
+                w.show(2, true);
+            }
+            1 => {
+                assert!(w.visible(2));
+                w.minimize(1, true);
+            }
+            2 => {
+                if !w.minimized(1) {
+                    return;
+                }
+                w.minimize(1, false);
+            }
+            3 => {
+                if w.minimized(1) {
+                    return;
+                }
+                w.show(2, false);
+                w.close(1);
+            }
+            4 => {
+                if self.seen != 7 {
+                    return;
+                }
+                assert!(!w.visible(1));
+            }
+            _ => {}
+        }
+        self.at = t + 0.35;
+        self.phase += 1;
+    }
+    fn draw(&self, _: &Desktop, i: usize, c: &mut Canvas) {
+        if i != 2 {
+            c.gradient(rect(0.0, 0.0, c.width, c.height), 0x454565, 0x134567);
+        }
+        c.disk(pt(25.0, 25.0), 18.0, 0xf9ba35);
+    }
+    fn finished(&self) -> bool {
+        self.phase >= 5
+    }
+}
+fn main() -> u8 {
+    let mut ex = Example {
+        phase: 0,
+        seen: 0,
+        frames: 0,
+        at: 0.1,
+    };
+    let result = windows::run("Window test", &mut ex);
+    println!(
+        "Window test: status {}, phase {}, changes {}, events {}",
+        result, ex.phase, ex.frames, ex.seen
+    );
+    assert!(result == 0 && ex.frames >= 4 && ex.seen == 7);
+    result
+}

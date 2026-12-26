@@ -43,3 +43,6 @@ echo "RattleKit smoke test passed"
 cd "$root"
 tests/package.sh
 tests/native.sh
+
+bin/build tests/windows.rt build/windows
+build/windows

@@ -99,6 +99,28 @@ xcodebuild -exportArchive -archivePath build/archive/Hello.xcarchive \
 - snapshot(window, &mut app, "example.png") 替代 run，保存初始帧后返回。需图形登录会话。每个进程只初始化一次。返回值 0 表示成功，2 表示尺寸或线程非法，3 表示视图类注册失败，4 表示窗口创建失败，5 表示截图写入失败。
 - play 播放系统命名音效。load_int 和 save_int 使用当前应用的 NSUserDefaults，缺失值为 0。请给每个应用使用独立的 bundle ID。
 
+### 多窗口
+
+使用 [`rattlekit::windows`](src/windows.rt) 创建多块独立的 AppKit 画布。在主线程调用一次 `windows::run("Example", &mut app)`。[可运行示例](tests/windows.rt) 演示了移动窗口、调整宽度、显示透明浮层、最小化、还原和关闭。
+
+```rust
+use rattlekit::{pt, rect, windows::{Desktop, Spec}};
+
+// 在 MultiApp::setup 中返回 Vec<Spec>，下标就是固定的窗口 ID。
+let mut tank = Spec::new("Water", rect(400.0, 210.0, 320.0, 220.0));
+tank.min.w = 170.0;
+let trail = Spec::overlay(rect(0.0, 0.0, 64.0, 64.0));
+
+// 在 event 或 tick 中，把窗口 0 内的点转换到窗口 1。
+let screen = desktop.to_screen(0, pt(45.0, 80.0));
+let local = desktop.from_screen(1, screen);
+```
+
+- 实现 `MultiApp` 的 `setup`、`event`、`tick` 和 `draw`。每个可见窗口独立绘制。时钟从启动开始按秒计，`frame_rate` 默认 30，范围为 1–120。可用 `active()` 判断是否需要降低后台帧率。
+- `Change::Input` 分发鼠标和键盘事件，`Change::Frame` 报告初始位置和后续变化，`Change::Minimized(bool)` 通知最小化和还原结果，`Change::Closed` 表示该 ID 已关闭。所有普通窗口关闭或 `finished()` 返回真时退出。
+- `frame`、`place` 和 `visible_area` 使用桌面点坐标。主屏幕左上角为原点，Y 轴向下，可出现负坐标。窗口矩形不含标题栏。用 `limits` 修改尺寸约束，用 `set_title`、`show`、`focus`、`minimize` 和 `close` 管理窗口。
+- `Spec::overlay` 创建默认隐藏的透明浮层，鼠标点击会穿透，应用失去焦点时自动隐藏。调用 `show(id, true)` 显示。接口只管理应用自己的窗口，无需录屏和辅助功能权限。
+
 ## 画布
 
 [Canvas](src/canvas.rt) 保存绘图命令。AppKit 重绘期间不持有对应用状态的借用。每次 draw 生成完整画面。
@@ -189,6 +211,6 @@ tools::recognize_with(path, tools::OcrOptions {
 
 ## 范围与致谢
 
-每个进程有一个主画布，可同时显示多张贴图、截图选区和一个标注编辑器。自绘按钮尚无独立的辅助功能节点，暂不支持通用多文档窗口和 Metal 渲染。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。GUI 构建未经过形式化证明。
+可选择单画布 `run` 或多窗口 `windows::run`。原有桌面接口可同时显示多张贴图、截图选区和一个标注编辑器。自绘按钮尚无独立的辅助功能节点，暂不支持通用多文档窗口和 Metal 渲染。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。GUI 构建未经过形式化证明。
 
 [Objective-C 调用封装](src/objc.rt) 与 [窗口注册、消息循环](src/window.rt) 参考并改编自 [battle](https://github.com/midagedev/battle/tree/ea0f5a881ec3bcb64884e8881541bd3e983d556e) 的 MIT 代码。源代码保留 [许可及版权声明](NOTICE-battle.txt)，bin/app 会把声明放入应用资源。项目其余代码采用 [MIT 许可](LICENSE)。
