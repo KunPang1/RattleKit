@@ -1,9 +1,7 @@
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::desktop::{Paste, with_clipboard};
 use rattlekit::files::{self, Export, Format};
 use std::fs;
-use std::os::darwin::process::Command;
 
 fn main() {
     let root = files::private_folder(std::env::temp_dir().to_str().unwrap()).unwrap();
@@ -50,14 +48,7 @@ fn main() {
         &Export::Zip("Test".to_string()),
     )
     .unwrap();
-    assert!(
-        Command::new("/usr/bin/unzip")
-            .args(&["-t", &zip])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    fs::write("duplicate.zip", fs::read(zip).unwrap()).unwrap();
     let nested = format!("{}/资料", root);
     fs::create_dir(&nested).unwrap();
     fs::write(format!("{}/文档.txt", nested), "hello").unwrap();
@@ -67,10 +58,13 @@ fn main() {
         &Export::Zip("Test".to_string()),
     )
     .unwrap();
-    assert!(Command::new("/usr/bin/python3")
-        .args(&["-c","import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.read('资料/文档.txt') == z.read('资料 2/文档.txt') == b'hello'", &zip])
-        .status().unwrap().success());
-    std::os::unix::fs::symlink(&one, format!("{}/link", nested)).unwrap();
+    fs::write("nested.zip", fs::read(zip).unwrap()).unwrap();
+    unsafe extern "C" {
+        fn symlink(source: *const u8, link: *const u8) -> i32;
+    }
+    let source = format!("{}\0", one);
+    let link = format!("{}/link\0", nested);
+    assert_eq!(unsafe { symlink(source.as_ptr(), link.as_ptr()) }, 0);
     assert!(files::export(&[nested], &root, &Export::Zip("Unsafe".to_string())).is_err());
     assert!(!std::path::Path::new(&format!("{}/Unsafe.zip", root)).exists());
     let img = Export::Images {

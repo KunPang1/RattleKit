@@ -26,11 +26,16 @@ def archive(app, entitlements, output, team):
         return add("XCConfigurationList", buildConfigurations=[config],
                    defaultConfigurationIsVisible="0", defaultConfigurationName="Release")
 
-    # The executable already contains the Rattle program and its linked frameworks.
+    # Xcode embeds and signs the native adapter with the selected app identity.
     # Let Xcode process Info.plist, provision, sign and produce the archive itself.
     product = add("PBXFileReference", explicitFileType="wrapper.application",
                   path=app.name, sourceTree="BUILT_PRODUCTS_DIR")
-    group = add("PBXGroup", children=[product], sourceTree="<group>")
+    runtime = add("PBXFileReference", explicitFileType="compiled.mach-o.dylib",
+                  path="Payload/Frameworks/libRattleKit.dylib", sourceTree="SOURCE_ROOT")
+    library = add("PBXBuildFile", fileRef=runtime, settings={"ATTRIBUTES": ["CodeSignOnCopy"]})
+    embed = add("PBXCopyFilesBuildPhase", name="Embed RattleKit", dstSubfolderSpec=10, dstPath="",
+                files=[library], buildActionMask="2147483647", runOnlyForDeploymentPostprocessing="0")
+    group = add("PBXGroup", children=[product, runtime], sourceTree="<group>")
     files = ["MacOS/" + name] + ["Resources/" + f.name for f in sorted((source / "Payload/Resources").iterdir())]
     phase = add("PBXShellScriptBuildPhase", files=[], buildActionMask="2147483647",
                 inputPaths=["$(SRCROOT)/Payload/" + path for path in files],
@@ -52,7 +57,7 @@ done
                     SKIP_INSTALL="NO", INSTALL_PATH="/Applications", COPY_PHASE_STRIP="NO",
                     DEBUG_INFORMATION_FORMAT="dwarf", DEPLOYMENT_POSTPROCESSING="NO")
     target = add("PBXNativeTarget", name="RattlePackage", productName=name, productReference=product,
-                 productType="com.apple.product-type.application", buildPhases=[phase],
+                 productType="com.apple.product-type.application", buildPhases=[phase, embed],
                  dependencies=[], buildRules=[], buildConfigurationList=configurations(settings))
     root = add("PBXProject", mainGroup=group, targets=[target], developmentRegion="en",
                knownRegions=plist["CFBundleLocalizations"], compatibilityVersion="Xcode 14.0",

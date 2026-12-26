@@ -8,9 +8,9 @@
 
 ## 跑通第一个窗口
 
-在 Mac 图形登录会话中操作。需要 Apple 命令行工具、Python 3 和带完整标准库的 [rattle-mac 社区工具链](https://github.com/punnerud/rattle-mpe/releases/tag/rattle-native-aarch64-macos-2026-12-23c)。本项目在 macOS 27.4、Apple Silicon 和 2026-12-23c 版上测试。其他版本尚未实测。
+在 Apple 芯片 Mac 上使用 macOS 15 或更高版本、图形登录会话、Apple 命令行工具和 Python 3。使用 [Open Rattle 的 macos-host 分支](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，本项目适配的提交为 `87e28cb248b464167978c136681bb7fb07b39389`。请按该版本的说明准备 `build/rattle` 和 `build/libantt_facade.dylib`，保留仓库中的标准库及 macOS 脚本。
 
-若 rattle-mac 不在 PATH 中，请把 RATTLE_MAC 设为该脚本的绝对路径。也可使用同版本源码中的 `rattle/tools/rattle-mac/build.sh` 作为 RATTLE_MAC，并用 `RATTLE_BIN` 指定已安装的编译器绝对路径。
+将 `OPEN_RATTLE_ROOT` 指向已构建的仓库根目录，默认路径为 `$HOME/.local/share/open-rattle`。首次构建会缓存标准库。
 
 获取源码并运行测试
 
@@ -29,7 +29,6 @@ open build/Hello.app
 
 ```rust
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::{App, Canvas, Event, Window, pt, rect, run};
 
 struct Hello {}
@@ -53,9 +52,9 @@ fn main() -> u8 {
 open build/Hello.app
 ```
 
-`bin/build` 在输出旁生成 .rk 构建目录。库与应用各自作为一个 Rattle crate 编译，无需复制源码到应用。入口文件名请使用不含空格的 main.rt。可选环境变量 RK_OBJECT 指定一个额外链接的 .o 文件绝对路径。独立使用时无需设置。应用名来自 .app 文件名，打包命令最后可以加一个 .icns 图标路径。打包使用本机临时签名，未公证。
+`bin/build` 用 Open Rattle 的 `arm64-macos` 后端编译应用与库。在命令行运行时，请把 `libRattleKit.dylib` 留在可执行文件旁。它导出系统框架接口，包含用于 AppKit 和 Carbon 回调的 [ARM64 适配代码](native/callbacks.S)。该代码依赖上述版本的函数描述符和寄存器约定，升级编译器后请运行 `bin/test` 和下方的快速查看测试。
 
-已有 .crates 的工程可以直接加入一行 `rattlekit path/to/RattleKit/src/lib.rt std`，在应用的依赖列表加入 `rattlekit`，并把 bin 放到 PATH 前端、设置 `CC=rk-link` 后调用 rattle-mac。参考 [bin/build](bin/build) 和 [bin/rk-link](bin/rk-link)。
+`bin/app` 与 `bin/package` 会将动态库嵌入 `Contents/Frameworks` 并签名。`bin/app` 最后可加 `.icns` 图标路径，使用本机临时签名。要直接引用只依赖 `core` 的额外 crate，可执行 `../RattleKit/bin/build src/main.rt build/Hello math=math/src/lib.rt`。
 
 ## 沙盒与商店打包
 
@@ -74,7 +73,7 @@ open build/Hello.app
 }
 ```
 
-[打包工具](bin/package)默认为应用开启 App Sandbox 和强化运行时，检查签名和实际权限。按需声明 `user-selected` 或 `downloads` 的 `.read-only` 或 `.read-write` 权限。无需外部文件时用空数组。可选的 `agent` 控制菜单栏应用模式，`languages` 设置本地化，`resources` 将文件平铺到应用资源目录，可包含应用自己的隐私清单。
+[打包工具](bin/package)开启 App Sandbox 并检查签名和实际权限。发行构建同时开启强化运行时。本地临时签名缺少用于动态库验证的团队标识，因此本地测试包不开启强化运行时。按需声明 `user-selected` 或 `downloads` 的 `.read-only` 或 `.read-write` 权限。无需外部文件时用空数组。可选的 `agent` 控制菜单栏应用模式，`languages` 设置本地化，`resources` 将文件平铺到应用资源目录，可包含应用自己的隐私清单。
 
 - `local` 在标识后追加 `.sandbox`，生成本机临时签名的应用和未签名的测试安装包。直接打开 `build/local/Hello.app` 即可测试。
 - `store` 和 `testflight` 使用正式标识。设置 `RK_APP_IDENTITY` 和 `RK_INSTALLER_IDENTITY` 为钥匙串中同一团队的发行证书全名。将 `RK_PROFILE` 指向匹配的 Mac App Store 描述文件。[TestFlight 需要描述文件](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。仅使用此工具提供的非受限权限时，商店模式可以省略描述文件。
@@ -89,7 +88,7 @@ xcodebuild -exportArchive -archivePath build/archive/Hello.xcarchive \
   -exportPath build/release -allowProvisioningUpdates
 ```
 
-用 `desktop::choose_files_at` 或拖放取得用户授权的路径。本例只在当前会话使用，不保存跨启动授权。`sandbox::temporary_folder()` 在容器临时目录创建独立目录，调用方负责清理。`desktop::resource_text` 读取 UTF-8 资源，`desktop::message` 在主线程显示原生提示框。`bin/test` 还会验证沙盒拒绝读取未经授权的外部样本、允许容器内导出。
+用 `desktop::choose_files_at` 或拖放取得用户授权的路径。本例只在当前会话使用，不保存跨启动授权。`sandbox::temporary_folder()` 在容器临时目录创建独立目录，调用方负责清理。`desktop::executable_path()` 返回当前可执行文件的路径。`desktop::resource_text` 读取 UTF-8 资源，`desktop::message` 在主线程显示原生提示框。`bin/test` 还会验证沙盒拒绝读取未经授权的外部样本、允许容器内导出。
 
 ## 窗口和事件
 

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Keep command-line builds relocatable and put nested code in Contents/Frameworks.
+set -euo pipefail
+exe=$1
+contents=$2
+name=$3
+identity=$4
+lib=libRattleKit.dylib
+mkdir -p "$contents/Frameworks"
+cp "$(dirname "$exe")/$lib" "$contents/Frameworks/$lib"
+install_name_tool -change "@executable_path/$lib" "@executable_path/../Frameworks/$lib" "$contents/MacOS/$name"
+codesign -fs "$identity" --options runtime "$contents/Frameworks/$lib"

@@ -1,6 +1,5 @@
 //! Single-window native macOS UI for Apple Silicon. See README for the event contract.
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 
 mod canvas;
 pub mod desktop;

@@ -8,9 +8,9 @@ Build a native, single-window macOS app in Rattle on Apple Silicon. RattleKit us
 
 ## Run the counter
 
-Use a graphical macOS session with Apple Command Line Tools, Python 3 and the [community Rattle toolchain](https://github.com/punnerud/rattle-mpe/releases/tag/rattle-native-aarch64-macos-2026-12-23c) with its full standard library. We tested on Apple Silicon with macOS 27.4 and toolchain version 2026-12-23c.
+Use an Apple Silicon Mac with macOS 15 or later, a graphical login session, Apple Command Line Tools and Python 3. Use [Open Rattle's macos-host branch](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos) at `87e28cb248b464167978c136681bb7fb07b39389`. Follow the linked instructions to prepare `build/rattle` and `build/libantt_facade.dylib`. Keep the standard library sources and macOS bootstrap scripts in the checkout.
 
-If `rattle-mac` is outside your `PATH`, set `RATTLE_MAC` to its absolute path. You can also point `RATTLE_MAC` at `rattle/tools/rattle-mac/build.sh` from the matching source tree and set `RATTLE_BIN` to the absolute path of the installed compiler.
+Set `OPEN_RATTLE_ROOT` to the built checkout root. The default is `$HOME/.local/share/open-rattle`. The first build caches the standard library.
 
 ```sh
 git clone https://github.com/KunPang1/RattleKit.git
@@ -27,7 +27,6 @@ Place your project next to the RattleKit checkout. Save this as `src/main.rt` in
 
 ```rust
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::{App, Canvas, Event, Window, pt, rect, run};
 
 struct Hello {}
@@ -51,9 +50,9 @@ Run these commands from your project root.
 open build/Hello.app
 ```
 
-`bin/build` compiles your app and the library as separate Rattle crates and creates a `.rk` directory beside the output. Keep spaces out of the entry file name. To link an extra object file, set `RK_OBJECT` to its absolute path. The packager takes the app name from the bundle filename and accepts an optional `.icns` path as its last argument. It applies a local ad hoc signature without notarization.
+`bin/build` compiles the app and library using Open Rattle's `arm64-macos` backend. Keep `libRattleKit.dylib` beside command-line executables. It re-exports system frameworks and contains the [ARM64 adapter](native/callbacks.S) for AppKit and Carbon callbacks. The adapter relies on the pinned compiler's function descriptors and register conventions. Run `bin/test` and the Quick Look test below after changing compilers.
 
-For an existing `.crates` project, add `rattlekit path/to/RattleKit/src/lib.rt std`, include `rattlekit` in your app's dependencies, prepend the library's `bin` directory to `PATH` and set `CC=rk-link` before calling `rattle-mac`. See [bin/build](bin/build) and [bin/rk-link](bin/rk-link).
+`bin/app` and `bin/package` embed and sign the library in `Contents/Frameworks`. `bin/app` accepts an optional final `.icns` argument and signs locally. To include an additional crate that depends only on `core`, use `../RattleKit/bin/build src/main.rt build/Hello math=math/src/lib.rt`.
 
 ## App Sandbox and distribution
 
@@ -72,7 +71,7 @@ Save this as `macos.json` next to your project’s 1024×1024 PNG icon. Paths ar
 }
 ```
 
-The [packager](bin/package) enables App Sandbox and the hardened runtime and checks the signed entitlements. Request only the file access you need. Each of `user-selected` and `downloads` accepts either `.read-only` or `.read-write`. Use an empty list for container-only apps. Optional fields include `agent` for menu bar apps, `languages` for localizations and `resources` for individual files such as an app-specific privacy manifest.
+The [packager](bin/package) enables App Sandbox and verifies the signed entitlements. Distribution builds also enable the hardened runtime. Ad hoc local builds lack a Team ID for library validation and leave the hardened runtime off. Request only the file access you need. Each of `user-selected` and `downloads` accepts either `.read-only` or `.read-write`. Use an empty list for container-only apps. Optional fields include `agent` for menu bar apps, `languages` for localizations and `resources` for individual files such as an app-specific privacy manifest.
 
 - `local` appends `.sandbox` to the bundle ID and creates an ad hoc signed app and unsigned test installer. Open `build/local/Hello.app` directly.
 - `store` and `testflight` use the configured ID. Set `RK_APP_IDENTITY` and `RK_INSTALLER_IDENTITY` to the full Keychain names of your app and installer distribution identities from the same team. Set `RK_PROFILE` to a matching Mac App Store distribution profile. [TestFlight requires a profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles). Store mode can omit it for the unrestricted capabilities offered here.
@@ -87,7 +86,7 @@ xcodebuild -exportArchive -archivePath build/archive/Hello.xcarchive \
   -exportPath build/release -allowProvisioningUpdates
 ```
 
-Use `desktop::choose_files_at` or drag and drop to obtain user-selected paths for the current session. The framework does not persist access across launches. `sandbox::temporary_folder()` creates a private folder under the app’s temporary directory. Clean it up when finished. Use `desktop::resource_text` for bundled UTF-8 text and `desktop::message` for a main-thread alert. The sandbox probe in `bin/test` checks that an unselected external fixture is inaccessible and in-container exports work.
+Use `desktop::choose_files_at` or drag and drop to obtain user-selected paths for the current session. The framework does not persist access across launches. `sandbox::temporary_folder()` creates a private folder under the app’s temporary directory. Clean it up when finished. Use `desktop::executable_path()` for the current executable, `desktop::resource_text` for bundled UTF-8 text and `desktop::message` for a main-thread alert. The sandbox probe in `bin/test` checks that an unselected external fixture is inaccessible and in-container exports work.
 
 ## Windows and events
 

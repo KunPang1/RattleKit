@@ -431,7 +431,7 @@ extern "C" fn dropped(_: Id, _: Sel, sender: Id) -> bool {
 extern "C" fn copy_mask(_: Id, _: Sel, _: Id, _: isize) -> usize {
     1
 }
-extern "C" fn ended(_: Id, _: Sel, _: Id, _: Point, op: usize) {
+extern "C" fn ended(_: Id, _: Sel, _: Id, op: usize) {
     post(Input::DragEnded(op != 0));
 }
 extern "C" fn scroll(_: Id, _: Sel, e: Id) {
@@ -670,7 +670,7 @@ struct Pair {
 }
 unsafe extern "C" {
     fn GetApplicationEventTarget() -> Id;
-    fn InstallEventHandler(
+    fn rk_InstallEventHandler(
         target: Id,
         callback: extern "C" fn(Id, Id, Id) -> i32,
         count: u32,
@@ -804,7 +804,7 @@ impl Host {
                     kind: 1,
                 };
                 let target = GetApplicationEventTarget();
-                if InstallEventHandler(target, hot, 1, &desc, NIL, &mut host.handler) != 0
+                if rk_InstallEventHandler(target, hot, 1, &desc, NIL, &mut host.handler) != 0
                     || RegisterEventHotKey(code as u32, 0x1800, ident, target, 0, &mut host.key) != 0
                 {
                     post(Input::ShortcutUnavailable);
@@ -914,6 +914,17 @@ impl Host {
             put(bar, sel("removeStatusItem:\0"), self.item);
             void(self.item, sel("release\0"));
         }
+    }
+}
+
+/// Absolute path of the running program, including command-line tools.
+pub fn executable_path() -> Option<String> {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let bundle = send(class("NSBundle\0"), sel("mainBundle\0"));
+        let path = text_value(send(bundle, sel("executablePath\0")));
+        objc_autoreleasePoolPop(pool);
+        if path.is_empty() { None } else { Some(path) }
     }
 }
 

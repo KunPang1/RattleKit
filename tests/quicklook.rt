@@ -1,5 +1,4 @@
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 // Run in a graphical session with a text file and an image as arguments.
 use rattlekit::{App, Canvas, Event, Window, desktop::Panel, quicklook, run_panel};
 struct Probe {

@@ -17,6 +17,7 @@ if [[ -e "$app" ]]; then
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$1" "$app/Contents/MacOS/$exe"
+"$root/bin/embed-runtime" "$1" "$app/Contents" "$exe" -
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE-RattleKit.txt"
 cp "$root/NOTICE-battle.txt" "$app/Contents/Resources/"
 plutil -create xml1 "$plist"
@@ -28,7 +29,7 @@ field CFBundleDisplayName "$title"
 field CFBundlePackageType APPL
 field CFBundleShortVersionString 1.0
 field CFBundleVersion 1
-field LSMinimumSystemVersion 13.0
+field LSMinimumSystemVersion 15.0
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
 if [[ $# -eq 4 ]]; then
   field CFBundleIconFile "$(basename "$4")"

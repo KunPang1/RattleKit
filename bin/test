@@ -2,7 +2,6 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-unset RK_OBJECT
 mkdir -p build
 bin/build examples/hello/src/main.rt build/hello
 bin/app build/hello build/Hello.app local.rattlekit.hello
@@ -12,6 +11,14 @@ cd build
 ./probe
 test -s probe.png
 ./desktop
+# Open Rattle's process::Command cannot launch macOS subprocesses yet.
+unzip -t duplicate.zip
+python3 - <<'PYTHON'
+import zipfile
+with zipfile.ZipFile('nested.zip') as archive:
+    if archive.read('资料/文档.txt') != b'hello' or archive.read('资料 2/文档.txt') != b'hello':
+        raise SystemExit("Duplicate folder archive lost file contents")
+PYTHON
 cp probe.png Clipboard-001.png
 printf 'invalid image' > invalid.png
 for sample in Clipboard-001.png invalid.png; do
@@ -27,7 +34,9 @@ for sample in Clipboard-001.png invalid.png; do
 done
 echo 'Image thumbnails and icon fallback passed'
 sips -g pixelWidth -g pixelHeight probe.png
-if otool -L probe | grep -qi 'libswift'; then echo "Unexpected Swift dependency"; exit 1; fi
+otool -L Hello.app/Contents/MacOS/hello | grep -F '@executable_path/../Frameworks/libRattleKit.dylib'
+codesign --verify --strict --deep Hello.app
+if otool -L probe libRattleKit.dylib | grep -qi 'libswift'; then echo "Unexpected Swift dependency"; exit 1; fi
 echo "RattleKit smoke test passed"
 cd "$root"
 tests/package.sh

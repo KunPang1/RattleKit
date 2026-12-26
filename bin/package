@@ -103,6 +103,9 @@ def package(config, mode):
     caps = cfg["files"]
     require(isinstance(caps, list) and set(caps) <= CAPABILITIES
             and len({s.split(".")[0] for s in caps}) == len(caps), "Invalid or conflicting file access.")
+    minimum = cfg.get("minimum_system", "15.0")
+    require(re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", minimum) and int(minimum.split(".")[0]) >= 15,
+            "Open Rattle arm64-macos requires macOS 15 or later.")
     exe = base / cfg["executable"]
     require(exe.is_file() and os.access(exe, os.X_OK), "Missing executable.")
     output = base / "build" / mode
@@ -122,6 +125,7 @@ def package(config, mode):
         (contents / "MacOS").mkdir()
         shutil.copyfile(exe, contents / "MacOS" / name)
         (contents / "MacOS" / name).chmod(0o755)
+        run(ROOT / "bin/embed-runtime", exe, contents, name, cert)
         shutil.copyfile(icon(base / cfg["icon"], work), resources / "AppIcon.icns")
         shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE-RattleKit.txt")
         shutil.copyfile(ROOT / "NOTICE-battle.txt", resources / "NOTICE-battle.txt")
@@ -137,14 +141,17 @@ def package(config, mode):
                     CFBundleIconFile="AppIcon.icns", CFBundleDevelopmentRegion="en",
                     CFBundleLocalizations=cfg.get("languages", ["en"]),
                     CFBundleSupportedPlatforms=["MacOSX"], LSApplicationCategoryType=cfg["category"],
-                    LSMinimumSystemVersion=cfg.get("minimum_system", "13.0"),
+                    LSMinimumSystemVersion=minimum,
                     LSUIElement=cfg.get("agent", False), NSHighResolutionCapable=True)
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         if mode == "archive":
             from xcode_archive import archive
             archive(app, entfile, output, os.getenv("RK_TEAM_ID", ""))
             return
-        run("codesign", "--force", "--sign", cert, "--options", "runtime",
+        # Ad-hoc local binaries have no Team ID for library validation.
+        # Distribution builds retain hardened runtime and matching signatures.
+        options = [] if mode == "local" else ["--options", "runtime"]
+        run("codesign", "--force", "--sign", cert, *options,
             "--entitlements", entfile, app)
         run("codesign", "--verify", "--strict", app)
         actual = plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", app))

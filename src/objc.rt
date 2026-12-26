@@ -1,6 +1,7 @@
 // Adapted from battle, copyright 2026 midagedev. See NOTICE-battle.txt (MIT).
-//! AppKit through the Objective-C runtime. One declaration of `objc_msgSend` and of `class_addMethod` for each shape of
-//! arguments, as a cast of the function pointer would pass some of them wrongly.
+//! AppKit through the Objective-C runtime. One declaration of `objc_msgSend` and `rk_addMethod` per argument shape.
+//! The native adapter forwards only word arguments. In drawRect: and the drag-end callback,
+//! AppKit passes the unused CGRect and CGPoint in floating-point registers.
 //!
 //! Names of classes, selectors and types end with a NUL: `class("NSView\0")`.
 
@@ -41,11 +42,11 @@ unsafe extern "C" {
     pub fn objc_autoreleasePoolPush() -> Id;
     pub fn objc_autoreleasePoolPop(pool: Id);
 
-    #[link_name = "class_addMethod"]
-    pub fn add_draw(class: Id, sel: Sel, f: extern "C" fn(Id, Sel, Rect), types: *const u8) -> bool;
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
+    pub fn add_draw(class: Id, sel: Sel, f: extern "C" fn(Id, Sel), types: *const u8) -> bool;
+    #[link_name = "rk_addMethod"]
     pub fn add_one(class: Id, sel: Sel, f: extern "C" fn(Id, Sel, Id), types: *const u8) -> bool;
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_flag(class: Id, sel: Sel, f: extern "C" fn(Id, Sel) -> bool, types: *const u8) -> bool;
 
     #[link_name = "objc_msgSend"]
@@ -179,28 +180,28 @@ unsafe extern "C" {
         flipped: bool,
         hints: Id,
     );
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_bool(cls: Id, sel: Sel, imp: extern "C" fn(Id, Sel, Id) -> bool, types: *const u8)
     -> bool;
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_mask(
         cls: Id,
         sel: Sel,
         imp: extern "C" fn(Id, Sel, Id) -> usize,
         types: *const u8,
     ) -> bool;
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_source(
         cls: Id,
         sel: Sel,
         imp: extern "C" fn(Id, Sel, Id, isize) -> usize,
         types: *const u8,
     ) -> bool;
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_end(
         cls: Id,
         sel: Sel,
-        imp: extern "C" fn(Id, Sel, Id, Point, usize),
+        imp: extern "C" fn(Id, Sel, Id, usize),
         types: *const u8,
     ) -> bool;
     fn strlen(p: Id) -> usize;
@@ -229,7 +230,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_reopen(
         cls: Id,
         sel: Sel,
@@ -239,14 +240,14 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_ql_count(
         cls: Id,
         sel: Sel,
         imp: extern "C" fn(Id, Sel, Id) -> isize,
         types: *const u8,
     ) -> bool;
-    #[link_name = "class_addMethod"]
+    #[link_name = "rk_addMethod"]
     pub fn add_ql_item(
         cls: Id,
         sel: Sel,

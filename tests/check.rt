@@ -1,5 +1,4 @@
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::{App, Canvas, Event, Window, fade, pt, rect, run, snapshot};
 struct Probe {
     drew: bool,

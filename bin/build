@@ -1,18 +1,52 @@
 #!/bin/bash
-# Usage: bin/build path/to/main.rt path/to/program
+# Usage: bin/build MAIN.rt OUTPUT [NAME=SOURCE.rt ...]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-driver=${RATTLE_MAC:-$(command -v rattle-mac || true)}
-[[ -x "$driver" ]] || { echo 'Set RATTLE_MAC to the full path of rattle-mac.' >&2; exit 1; }
-[[ $# == 2 && -f $1 ]] || { echo "Usage: $0 MAIN.rt OUTPUT" >&2; exit 2; }
-mkdir -p "$(dirname "$2")"
-out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
-main=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-work=$out.rk
-mkdir -p "$work"
-# The community driver splits crate paths on spaces. Keep roots relative.
-ln -sfn "$root/src" "$work/kit"
-ln -sfn "$(dirname "$main")" "$work/app"
-printf 'rattlekit kit/lib.rt std\nclient app/%s std rattlekit\n' "$(basename "$main")" > "$work/client.crates"
-export PATH="$root/bin:$PATH" CC=rk-link
-"$driver" "$work/client.crates" -o "$out" --work "$work/obj" --jobs 4
+toolchain=${OPEN_RATTLE_ROOT:-"$HOME/.local/share/open-rattle"}
+compiler="$toolchain/build/rattle"
+bootstrap="$toolchain/rattle/bootstrap/macos"
+if [[ ! -x "$compiler" || ! -f "$bootstrap/prepare_std.py" ]]; then
+  echo 'Set OPEN_RATTLE_ROOT to a built Open Rattle macos-host checkout (see README).' >&2
+  exit 1
+fi
+if [[ ${1:-} == --prove ]]; then
+  shift
+  exec python3 -B "$bootstrap/prove_macos.py" --rattle "$compiler" --target arm64-macos "$@"
+fi
+[[ $# -ge 2 && -f $1 ]] || { echo "Usage: $0 MAIN.rt OUTPUT [NAME=SOURCE.rt ...]" >&2; exit 2; }
+main=$1
+out=$2
+shift 2
+mkdir -p "$(dirname "$out")"
+work=$(mktemp -d "$(dirname "$out")/.rk.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+lib=$(python3 -B "$bootstrap/prepare_std.py")
+standard=core,os,access,heap,global,alloc,std
+crates=()
+for name in core os global access alloc heap std; do
+  crates+=("$name=$lib/$name.rti")
+done
+crates+=("rattlekit=$root/src/lib.rt,$standard")
+deps="$standard,rattlekit"
+for spec in "$@"; do
+  [[ $spec =~ ^[a-zA-Z_][a-zA-Z0-9_]*= && -f ${spec#*=} ]] || {
+    echo "Expected NAME=SOURCE.rt, got $spec" >&2; exit 2;
+  }
+  crates+=("$spec,core")
+  deps="$deps,${spec%%=*}"
+done
+# The native backend accepts one foreign image. It re-exports the system
+# frameworks and contains only the arm64 callback adapter.
+image=libRattleKit.dylib
+frameworks=()
+for name in AppKit Foundation CoreFoundation CoreGraphics ImageIO QuickLookUI Carbon; do
+  frameworks+=("-Wl,-reexport_framework,$name")
+done
+xcrun clang -arch arm64 -mmacosx-version-min=15.0 -dynamiclib "$root/native/callbacks.S" \
+  -Wl,-install_name,@executable_path/"$image" "${frameworks[@]}" \
+  -Wl,-reexport-lobjc -Wl,-reexport-larchive -Wl,-reexport-lSystem -o "$work/$image"
+"$compiler" build --unproved --target arm64-macos --crate-name client --threads 4 \
+  --image "@executable_path/$image" --output "$work/program" --library-crates "$standard" \
+  "${crates[@]}" "client=$main,$deps"
+mv -f "$work/$image" "$(dirname "$out")/$image"
+mv -f "$work/program" "$out"

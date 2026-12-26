@@ -1,5 +1,4 @@
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::desktop::{self, Input, MenuItem, Panel};
 use rattlekit::{App, Canvas, Event, Window, pt, quicklook, rect, run_panel};
 

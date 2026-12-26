@@ -1,5 +1,4 @@
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::{App, Canvas, Event, Window, pt, rect, run};
 
 struct Counter {

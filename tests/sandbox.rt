@@ -1,5 +1,4 @@
 #![dialect(Rust)]
-#![targets("aarch64-macos")]
 use rattlekit::files::{self, Export, Format};
 use rattlekit::{desktop, sandbox};
 use std::fs;
@@ -11,7 +10,7 @@ fn main() {
     let root = sandbox::temporary_folder().unwrap();
     let notice = desktop::resource_text("NOTICE-battle.txt").unwrap();
     assert!(!notice.is_empty() && desktop::resource_text("../Info.plist").is_none());
-    let resource = std::env::current_exe().unwrap();
+    let resource = std::path::PathBuf::from(desktop::executable_path().unwrap());
     let png = resource
         .parent()
         .unwrap()

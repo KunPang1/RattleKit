@@ -79,7 +79,7 @@ fn post(e: Event) {
 extern "C" fn yes(_: Id, _: Sel) -> bool {
     true
 }
-extern "C" fn draw(view: Id, _: Sel, _: Rect) {
+extern "C" fn draw(view: Id, _: Sel) {
     let current = FRAME.lock().unwrap().take();
     if let Some(scene) = current {
         let bounds = unsafe { get_rect(view, sel("bounds\0")) };
