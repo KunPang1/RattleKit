@@ -1,0 +1,76 @@
+#![dialect(Rust)]
+#![targets("aarch64-macos")]
+use rattlekit::desktop::{Paste, with_clipboard};
+use rattlekit::files::{self, Export, Format};
+use std::fs;
+use std::os::darwin::process::Command;
+
+fn main() {
+    let root = files::private_folder(std::env::temp_dir().to_str().unwrap()).unwrap();
+    let one = format!("{}/résumé 1.txt", root);
+    let png = format!("{}/sample.png", root);
+    let image = fs::read("probe.png").unwrap();
+    fs::write(&png, &image).unwrap();
+    fs::write(&one, "original").unwrap();
+    let paths = vec![one.clone(), png.clone()];
+    with_clipboard(true, |pb| {
+        assert!(pb.write_text("https://example.org/a b"));
+        if let Paste::Text(s) = pb.read() {
+            assert_eq!(s, "https://example.org/a b");
+        } else {
+            panic!("text");
+        }
+        assert!(pb.write_png(&image));
+        if let Paste::Png(bytes) = pb.read() {
+            assert_eq!(bytes, image);
+        } else {
+            panic!("png");
+        }
+        assert!(pb.write_files(&paths));
+        if let Paste::Files(names) = pb.read() {
+            assert_eq!(names.len(), 2);
+            assert_eq!(fs::read_to_string(&names[0]).unwrap(), "original");
+        } else {
+            panic!("files");
+        }
+    });
+    let job = Export::Numbered("Copy".to_string());
+    assert!(files::export(&paths, &root, &Export::Numbered("../bad".to_string())).is_err());
+    assert!(files::export(&[root.clone()], &root, &job).is_err());
+    let a = files::export(&paths, &root, &job).unwrap();
+    let b = files::export(&paths, &root, &job).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(
+        fs::read_to_string(format!("{}/Copy-001.txt", a)).unwrap(),
+        "original"
+    );
+    let zip = files::export(
+        &[one.clone(), one.clone()],
+        &root,
+        &Export::Zip("Test".to_string()),
+    )
+    .unwrap();
+    assert!(
+        Command::new("/usr/bin/unzip")
+            .args(&["-t", &zip])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let img = Export::Images {
+        format: Format::Jpeg,
+        max_edge: 120,
+        quality: 80,
+    };
+    let out = files::export(&[png.clone()], &root, &img).unwrap();
+    let jpg = fs::read(format!("{}/sample.jpg", out)).unwrap();
+    assert!(jpg.starts_with(&[255, 216]));
+    assert!(files::export(&[one.clone()], &root, &img).is_err());
+    assert_eq!(fs::read_to_string(&one).unwrap(), "original");
+    assert_eq!(fs::read(&png).unwrap(), image);
+    fs::remove_dir_all(root).unwrap();
+    println!(
+        "Desktop: private clipboard, duplicate ZIP entries, image export, safe copies, failure paths passed"
+    );
+}

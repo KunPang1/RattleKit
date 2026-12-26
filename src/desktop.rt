@@ -1,0 +1,874 @@
+// Native desktop services. All UI callbacks enqueue owned values.
+use crate::objc::*;
+use crate::pt;
+use std::sync::Mutex;
+
+#[derive(Debug)]
+pub enum Input {
+    Files(Vec<String>),
+    Hover(bool),
+    DragEnded(bool),
+    Command(u16),
+    Scroll(f64),
+    ShortcutUnavailable,
+}
+static INPUT: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+pub(crate) fn post(e: Input) {
+    INPUT.lock().unwrap().push(e);
+}
+pub(crate) fn take() -> Vec<Input> {
+    std::mem::take(&mut *INPUT.lock().unwrap())
+}
+
+fn array() -> Id {
+    unsafe { send(class("NSMutableArray\0"), sel("array\0")) }
+}
+fn append(list: Id, value: Id) {
+    if !value.is_null() {
+        unsafe {
+            put(list, sel("addObject:\0"), value);
+        }
+    }
+}
+pub(crate) fn file_url(path: &str) -> Id {
+    unsafe { send_id(class("NSURL\0"), sel("fileURLWithPath:\0"), string(path)) }
+}
+fn urls(list: Id) -> Vec<String> {
+    let mut result = Vec::new();
+    unsafe {
+        for i in 0..get_int(list, sel("count\0")) as usize {
+            let url = object_at(list, sel("objectAtIndex:\0"), i);
+            if get_flag(url, sel("isFileURL\0")) {
+                let p = text_value(send(url, sel("path\0")));
+                if !p.is_empty() {
+                    result.push(p);
+                }
+            }
+        }
+    }
+    result
+}
+fn board() -> Id {
+    unsafe { send(class("NSPasteboard\0"), sel("generalPasteboard\0")) }
+}
+fn read_files(pb: Id) -> Vec<String> {
+    let kinds = array();
+    append(kinds, class("NSURL\0"));
+    unsafe { urls(pair(pb, sel("readObjectsForClasses:options:\0"), kinds, NIL)) }
+}
+fn accepted_types() -> Id {
+    let types = array();
+    append(types, string("public.file-url"));
+    types
+}
+/// Explicit paste only. No clipboard monitoring.
+pub enum Paste {
+    Files(Vec<String>),
+    Text(String),
+    Png(Vec<u8>),
+    Empty,
+}
+fn read_paste(pb: Id) -> Paste {
+    let files = read_files(pb);
+    if !files.is_empty() {
+        return Paste::Files(files);
+    }
+    unsafe {
+        let mut data = send_id(pb, sel("dataForType:\0"), string("public.png"));
+        if data.is_null() {
+            let tiff = send_id(pb, sel("dataForType:\0"), string("public.tiff"));
+            if !tiff.is_null() {
+                let image = send_id(class("NSBitmapImageRep\0"), sel("imageRepWithData:\0"), tiff);
+                let props = send(class("NSDictionary\0"), sel("dictionary\0"));
+                data = send_int_id(image, sel("representationUsingType:properties:\0"), 4, props);
+            }
+        }
+        let len = get_int(data, sel("length\0"));
+        if len > 0 {
+            return Paste::Png(
+                std::slice::from_raw_parts(send(data, sel("bytes\0")), len as usize).to_vec(),
+            );
+        }
+        for kind in ["public.utf8-plain-text", "public.url"] {
+            let s = text_value(send_id(pb, sel("stringForType:\0"), string(kind)));
+            if !s.is_empty() {
+                return Paste::Text(s);
+            }
+        }
+    }
+    Paste::Empty
+}
+/// Scoped access to the system pasteboard or a uniquely named scratch board.
+/// The scratch board is released when the callback returns.
+pub struct Clipboard {
+    pb: Id,
+}
+pub fn with_clipboard<R>(private: bool, f: impl FnOnce(&Clipboard) -> R) -> R {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let pb = if private {
+            send(class("NSPasteboard\0"), sel("pasteboardWithUniqueName\0"))
+        } else {
+            board()
+        };
+        let result = f(&Clipboard { pb });
+        if private {
+            void(pb, sel("releaseGlobally\0"));
+        }
+        objc_autoreleasePoolPop(pool);
+        result
+    }
+}
+impl Clipboard {
+    pub fn read(&self) -> Paste {
+        read_paste(self.pb)
+    }
+    pub fn write_text(&self, value: &str) -> bool {
+        unsafe {
+            get_int(self.pb, sel("clearContents\0"));
+            bool_pair(
+                self.pb,
+                sel("setString:forType:\0"),
+                string(value),
+                string("public.utf8-plain-text"),
+            )
+        }
+    }
+    pub fn write_png(&self, bytes: &[u8]) -> bool {
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return false;
+        }
+        unsafe {
+            let data = data_from_bytes(
+                class("NSData\0"),
+                sel("dataWithBytes:length:\0"),
+                bytes.as_ptr(),
+                bytes.len(),
+            );
+            get_int(self.pb, sel("clearContents\0"));
+            bool_pair(self.pb, sel("setData:forType:\0"), data, string("public.png"))
+        }
+    }
+    pub fn write_files(&self, paths: &[String]) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        unsafe {
+            let items = array();
+            for path in paths {
+                if !path.starts_with('/') || std::fs::metadata(path).is_err() {
+                    return false;
+                }
+                append(items, file_url(path));
+            }
+            get_int(self.pb, sel("clearContents\0"));
+            get_flag_id(self.pb, sel("writeObjects:\0"), items)
+        }
+    }
+}
+pub fn paste() -> Paste {
+    with_clipboard(false, |pb| pb.read())
+}
+pub fn copy_files(paths: &[String]) -> bool {
+    with_clipboard(false, |pb| pb.write_files(paths))
+}
+pub fn downloads() -> Option<String> {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let fm = send(class("NSFileManager\0"), sel("defaultManager\0"));
+        let list = directory_urls(fm, sel("URLsForDirectory:inDomains:\0"), 15, 1);
+        let path = urls(list).into_iter().next();
+        objc_autoreleasePoolPop(pool);
+        path
+    }
+}
+pub fn reveal(path: &str) {
+    let items = array();
+    append(items, file_url(path));
+    unsafe {
+        let w = send(class("NSWorkspace\0"), sel("sharedWorkspace\0"));
+        put(w, sel("activateFileViewerSelectingURLs:\0"), items);
+    }
+}
+pub fn choose_files(prompt: &str, folders_only: bool, multiple: bool) -> Vec<String> {
+    choose_files_at(prompt, folders_only, multiple, None)
+}
+
+/// Optionally start the native picker at an absolute directory, without changing
+/// the process working directory. None preserves the standard system behavior.
+pub fn choose_files_at(
+    prompt: &str,
+    folders_only: bool,
+    multiple: bool,
+    directory: Option<&str>,
+) -> Vec<String> {
+    unsafe {
+        let app = send(class("NSApplication\0"), sel("sharedApplication\0"));
+        flag(app, sel("activateIgnoringOtherApps:\0"), true);
+        let dlg = send(class("NSOpenPanel\0"), sel("openPanel\0"));
+        if let Some(dir) = directory {
+            if dir.starts_with('/') && !dir.contains('\0') {
+                put(dlg, sel("setDirectoryURL:\0"), file_url(dir));
+            }
+        }
+        flag(dlg, sel("setCanChooseDirectories:\0"), true);
+        flag(dlg, sel("setCanChooseFiles:\0"), !folders_only);
+        flag(dlg, sel("setAllowsMultipleSelection:\0"), multiple);
+        flag(dlg, sel("setCanCreateDirectories:\0"), folders_only);
+        put(dlg, sel("setPrompt:\0"), string(prompt));
+        number(dlg, sel("setLevel:\0"), 8);
+        if get_int(dlg, sel("runModal\0")) == 1 {
+            urls(send(dlg, sel("URLs\0")))
+        } else {
+            Vec::new()
+        }
+    }
+}
+pub fn prompt(title: &str, message: &str, initial: &str) -> Option<String> {
+    prompt_with_buttons(title, message, initial, "OK", "Cancel")
+}
+pub fn prompt_with_buttons(
+    title: &str,
+    message: &str,
+    initial: &str,
+    confirm: &str,
+    cancel: &str,
+) -> Option<String> {
+    unsafe {
+        let alert = send(class("NSAlert\0"), sel("new\0"));
+        put(alert, sel("setMessageText:\0"), string(title));
+        put(alert, sel("setInformativeText:\0"), string(message));
+        send_id(alert, sel("addButtonWithTitle:\0"), string(confirm));
+        send_id(alert, sel("addButtonWithTitle:\0"), string(cancel));
+        let edit = send_rect(
+            send(class("NSTextField\0"), sel("alloc\0")),
+            sel("initWithFrame:\0"),
+            rect(0.0, 0.0, 300.0, 26.0),
+        );
+        put(edit, sel("setStringValue:\0"), string(initial));
+        put(alert, sel("setAccessoryView:\0"), edit);
+        let win = send(alert, sel("window\0"));
+        number(win, sel("setLevel:\0"), 8);
+        put(win, sel("setInitialFirstResponder:\0"), edit);
+        let ok = get_int(alert, sel("runModal\0")) == 1000;
+        let text = text_value(send(edit, sel("stringValue\0")));
+        void(edit, sel("release\0"));
+        void(alert, sel("release\0"));
+        if ok { Some(text) } else { None }
+    }
+}
+unsafe extern "C" {
+    fn dlsym(handle: Id, name: *const u8) -> *const Id;
+    fn CGImageSourceCreateWithURL(url: Id, options: Id) -> Id;
+    fn CGImageSourceCreateThumbnailAtIndex(source: Id, index: usize, options: Id) -> Id;
+    fn CGImageRelease(image: Id);
+    fn CFRelease(value: Id);
+}
+
+// The community compiler does not support extern statics. Look up the public
+// ImageIO CFString constants by name instead of hardcoding their string values.
+fn image_key(symbol: &str) -> Id {
+    assert!(symbol.ends_with('\0'));
+    unsafe {
+        let address = dlsym(-2isize as Id, symbol.as_ptr());
+        if address.is_null() { NIL } else { *address }
+    }
+}
+
+// Decode only a display-sized first frame. ImageIO applies the camera orientation.
+fn decode_thumbnail(path: &str, pixels: usize) -> Id {
+    unsafe {
+        let create = image_key("kCGImageSourceCreateThumbnailFromImageAlways\0");
+        let orient = image_key("kCGImageSourceCreateThumbnailWithTransform\0");
+        let max_size = image_key("kCGImageSourceThumbnailMaxPixelSize\0");
+        if create.is_null() || orient.is_null() || max_size.is_null() {
+            return NIL;
+        }
+        let src = CGImageSourceCreateWithURL(file_url(path), NIL);
+        if src.is_null() {
+            return NIL;
+        }
+        let opts = send(class("NSMutableDictionary\0"), sel("dictionary\0"));
+        let set = sel("setObject:forKey:\0");
+        let yes = send_bool(class("NSNumber\0"), sel("numberWithBool:\0"), true);
+        set_key(opts, set, yes, create);
+        set_key(opts, set, yes, orient);
+        let limit = object_at(class("NSNumber\0"), sel("numberWithUnsignedInteger:\0"), pixels);
+        set_key(opts, set, limit, max_size);
+        let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts);
+        CFRelease(src);
+        if cg.is_null() {
+            return NIL;
+        }
+        let img = init_image(
+            send(class("NSImage\0"), sel("alloc\0")),
+            sel("initWithCGImage:size:\0"),
+            cg,
+            Size { w: 0.0, h: 0.0 },
+        );
+        CGImageRelease(cg);
+        send(img, sel("autorelease\0"))
+    }
+}
+
+// Keep cache ownership on the drawing thread, outside the per-frame display list.
+pub(crate) fn thumbnail(path: &str, pixels: usize) -> Id {
+    if !crate::files::is_image(path) {
+        return NIL;
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return NIL;
+    };
+    if !meta.is_file() {
+        return NIL;
+    }
+    let Ok(stamp) = meta.modified() else {
+        return decode_thumbnail(path, pixels);
+    };
+    unsafe {
+        let thread = send(class("NSThread\0"), sel("currentThread\0"));
+        let dict = send(thread, sel("threadDictionary\0"));
+        let name = string("RattleKit.ImageThumbnails");
+        let get = sel("objectForKey:\0");
+        let set = sel("setObject:forKey:\0");
+        let mut cache = send_id(dict, get, name);
+        if cache.is_null() {
+            cache = send(class("NSCache\0"), sel("new\0"));
+            number(cache, sel("setCountLimit:\0"), 64);
+            set_key(dict, set, cache, name);
+            void(cache, sel("release\0"));
+        }
+        let key = string(&format!("{}:{}:{:?}:{}", pixels, meta.len(), stamp, path));
+        let cached = send_id(cache, get, key);
+        let missing = send(class("NSNull\0"), sel("null\0"));
+        if cached == missing {
+            return NIL;
+        }
+        if !cached.is_null() {
+            return cached;
+        }
+        let img = decode_thumbnail(path, pixels);
+        set_key(cache, set, if img.is_null() { missing } else { img }, key);
+        img
+    }
+}
+
+pub(crate) fn icon(path: &str) -> Id {
+    unsafe {
+        let w = send(class("NSWorkspace\0"), sel("sharedWorkspace\0"));
+        send_id(w, sel("iconForFile:\0"), string(path))
+    }
+}
+
+extern "C" fn entered(view: Id, _: Sel, sender: Id) -> usize {
+    unsafe {
+        if send(sender, sel("draggingSource\0")) == view
+            || get_int(sender, sel("draggingSourceOperationMask\0")) & 1 == 0
+        {
+            return 0;
+        }
+    }
+    post(Input::Hover(true));
+    1
+}
+extern "C" fn exited(_: Id, _: Sel, _: Id) {
+    post(Input::Hover(false));
+}
+extern "C" fn dropped(_: Id, _: Sel, sender: Id) -> bool {
+    post(Input::Hover(false));
+    let paths = read_files(unsafe { send(sender, sel("draggingPasteboard\0")) });
+    if paths.is_empty() {
+        return false;
+    }
+    show_panel();
+    post(Input::Files(paths));
+    true
+}
+extern "C" fn copy_mask(_: Id, _: Sel, _: Id, _: isize) -> usize {
+    1
+}
+extern "C" fn ended(_: Id, _: Sel, _: Id, _: Point, op: usize) {
+    post(Input::DragEnded(op != 0));
+}
+extern "C" fn scroll(_: Id, _: Sel, e: Id) {
+    unsafe {
+        post(Input::Scroll(real(e, sel("scrollingDeltaY\0"))));
+    }
+}
+extern "C" fn first(_: Id, _: Sel, _: Id) -> bool {
+    true
+}
+extern "C" fn reopen(_: Id, _: Sel, _: Id, _: bool) -> bool {
+    show_panel();
+    true
+}
+/// Inherit the macOS preference or override it for this application.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Appearance {
+    System,
+    Light,
+    Dark,
+}
+
+pub(crate) fn apply_appearance(app: Id, preference: Appearance) {
+    unsafe {
+        let name = match preference {
+            Appearance::System => NIL,
+            Appearance::Light => string("NSAppearanceNameAqua"),
+            Appearance::Dark => string("NSAppearanceNameDarkAqua"),
+        };
+        let appearance = if name.is_null() {
+            NIL
+        } else {
+            send_id(class("NSAppearance\0"), sel("appearanceNamed:\0"), name)
+        };
+        put(app, sel("setAppearance:\0"), appearance);
+    }
+}
+pub(crate) fn dark(view: Id) -> bool {
+    unsafe {
+        let options = array();
+        let dark = string("NSAppearanceNameDarkAqua");
+        append(options, dark);
+        append(options, string("NSAppearanceNameAqua"));
+        let current = send(view, sel("effectiveAppearance\0"));
+        let best = send_id(current, sel("bestMatchFromAppearancesWithNames:\0"), options);
+        get_flag_id(best, sel("isEqual:\0"), dark)
+    }
+}
+
+/// Stable action IDs are delivered by App::menu_action on the main loop.
+#[derive(PartialEq)]
+pub enum MenuItem {
+    Action {
+        id: isize,
+        title: String,
+        enabled: bool,
+        checked: bool,
+    },
+    Separator,
+    Submenu(String, Vec<MenuItem>),
+}
+impl MenuItem {
+    pub fn action(id: isize, title: &str, enabled: bool) -> Self {
+        Self::Action {
+            id,
+            title: title.to_string(),
+            enabled,
+            checked: false,
+        }
+    }
+    pub fn choice(id: isize, title: &str, checked: bool) -> Self {
+        Self::Action {
+            id,
+            title: title.to_string(),
+            enabled: true,
+            checked,
+        }
+    }
+}
+static COMMANDS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+static POPUP: Mutex<Option<Point>> = Mutex::new(None);
+pub fn popup_status_menu(at: Point) {
+    *POPUP.lock().unwrap() = Some(at);
+}
+extern "C" fn menu_command(_: Id, _: Sel, sender: Id) {
+    let id = unsafe { get_int(sender, sel("tag\0")) };
+    COMMANDS.lock().unwrap().push(id);
+}
+pub(crate) fn commands() -> Vec<isize> {
+    std::mem::take(&mut *COMMANDS.lock().unwrap())
+}
+fn menu(items: &[MenuItem], view: Id) -> Id {
+    unsafe {
+        let menu = send(send(class("NSMenu\0"), sel("new\0")), sel("autorelease\0"));
+        flag(menu, sel("setAutoenablesItems:\0"), false);
+        for spec in items {
+            let add = sel("addItemWithTitle:action:keyEquivalent:\0");
+            match spec {
+                MenuItem::Separator => put(
+                    menu,
+                    sel("addItem:\0"),
+                    send(class("NSMenuItem\0"), sel("separatorItem\0")),
+                ),
+                MenuItem::Submenu(title, children) => {
+                    let item = add_item(menu, add, string(title), std::ptr::null(), string(""));
+                    put(item, sel("setSubmenu:\0"), self::menu(children, view));
+                }
+                MenuItem::Action {
+                    id,
+                    title,
+                    enabled,
+                    checked,
+                } => {
+                    let item = add_item(menu, add, string(title), sel("rkMenu:\0"), string(""));
+                    put(item, sel("setTarget:\0"), view);
+                    number(item, sel("setTag:\0"), *id);
+                    number(item, sel("setState:\0"), *checked as isize);
+                    flag(item, sel("setEnabled:\0"), *enabled);
+                }
+            }
+        }
+        menu
+    }
+}
+
+pub(crate) fn register(cls: Id) -> bool {
+    unsafe {
+        add_one(cls, sel("rkMenu:\0"), menu_command, "v@:@\0".as_ptr())
+            && add_mask(cls, sel("draggingEntered:\0"), entered, "Q@:@\0".as_ptr())
+            && add_one(cls, sel("draggingExited:\0"), exited, "v@:@\0".as_ptr())
+            && add_bool(cls, sel("performDragOperation:\0"), dropped, "B@:@\0".as_ptr())
+            && add_source(
+                cls,
+                sel("draggingSession:sourceOperationMaskForDraggingContext:\0"),
+                copy_mask,
+                "Q@:@q\0".as_ptr(),
+            )
+            && add_end(
+                cls,
+                sel("draggingSession:endedAtPoint:operation:\0"),
+                ended,
+                "v@:@{CGPoint=dd}Q\0".as_ptr(),
+            )
+            && add_one(cls, sel("scrollWheel:\0"), scroll, "v@:@\0".as_ptr())
+            && add_bool(cls, sel("acceptsFirstMouse:\0"), first, "B@:@\0".as_ptr())
+            && add_reopen(
+                cls,
+                sel("applicationShouldHandleReopen:hasVisibleWindows:\0"),
+                reopen,
+                "B@:@B\0".as_ptr(),
+            )
+            && add_one(cls, sel("togglePanel:\0"), toggle_action, "v@:@\0".as_ptr())
+    }
+}
+pub(crate) fn accept(view: Id) {
+    unsafe {
+        put(view, sel("registerForDraggedTypes:\0"), accepted_types());
+    }
+}
+pub(crate) fn drag(view: Id, e: Id, p: Point, paths: &[String]) {
+    unsafe {
+        let items = array();
+        for path in paths {
+            if std::fs::metadata(path).is_err() {
+                continue;
+            }
+            let item = send_id(
+                send(class("NSDraggingItem\0"), sel("alloc\0")),
+                sel("initWithPasteboardWriter:\0"),
+                file_url(path),
+            );
+            send_rect_id(
+                item,
+                sel("setDraggingFrame:contents:\0"),
+                rect(p.x - 18.0, p.y - 18.0, 36.0, 36.0),
+                icon(path),
+            );
+            append(items, item);
+            void(item, sel("release\0"));
+        }
+        if get_int(items, sel("count\0")) > 0 {
+            triple(
+                view,
+                sel("beginDraggingSessionWithItems:event:source:\0"),
+                items,
+                e,
+                view,
+            );
+        } else {
+            post(Input::DragEnded(false));
+        }
+    }
+}
+
+/// A floating accessory panel. Set hot_key to a Mac virtual key code for
+/// Control-Option plus that key. A zero edge width disables drag reveal.
+pub struct Panel {
+    pub symbol: String,
+    pub hot_key: Option<u16>,
+    pub edge_width: f64,
+    pub radius: f64,
+    pub glass: bool,
+    pub handle: Option<Rect>,
+}
+impl Panel {
+    pub fn new(symbol: &str) -> Self {
+        Self {
+            symbol: symbol.to_string(),
+            hot_key: None,
+            edge_width: 0.0,
+            radius: 20.0,
+            glass: false,
+            handle: None,
+        }
+    }
+}
+static VISIBILITY: Mutex<i32> = Mutex::new(0);
+pub fn hide_panel() {
+    *VISIBILITY.lock().unwrap() = -1;
+}
+pub fn show_panel() {
+    *VISIBILITY.lock().unwrap() = 1;
+}
+extern "C" fn toggle_action(_: Id, _: Sel, _: Id) {
+    toggle_panel();
+}
+pub fn toggle_panel() {
+    *VISIBILITY.lock().unwrap() = 2;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Pair {
+    class: u32,
+    kind: u32,
+}
+unsafe extern "C" {
+    fn GetApplicationEventTarget() -> Id;
+    fn InstallEventHandler(
+        target: Id,
+        callback: extern "C" fn(Id, Id, Id) -> i32,
+        count: u32,
+        types: *const Pair,
+        context: Id,
+        token: *mut Id,
+    ) -> i32;
+    fn RemoveEventHandler(token: Id) -> i32;
+    fn RegisterEventHotKey(
+        key: u32,
+        flags: u32,
+        id: Pair,
+        target: Id,
+        options: u32,
+        token: *mut Id,
+    ) -> i32;
+    fn UnregisterEventHotKey(token: Id) -> i32;
+    fn GetEventParameter(
+        event: Id,
+        name: u32,
+        ty: u32,
+        actual: Id,
+        len: u32,
+        size: Id,
+        value: *mut Pair,
+    ) -> i32;
+}
+extern "C" fn hot(_: Id, e: Id, _: Id) -> i32 {
+    let mut id = Pair { class: 0, kind: 0 };
+    // kEventParamDirectObject, typeEventHotKeyID
+    if unsafe { GetEventParameter(e, 0x2d2d2d2d, 0x686b6964, NIL, 8, NIL, &mut id) } == 0
+        && id.class == 0x524b504c
+        && id.kind == 1
+    {
+        toggle_action(NIL, std::ptr::null(), NIL);
+        0
+    } else {
+        -9874
+    }
+}
+pub(crate) struct Host {
+    item: Id,
+    handler: Id,
+    key: Id,
+    edge: bool,
+    items: Vec<MenuItem>,
+}
+fn panel_position(win: Id, screen: Rect) {
+    unsafe {
+        let frame = get_rect(win, sel("frame\0"));
+        origin(
+            win,
+            sel("setFrameOrigin:\0"),
+            pt(
+                screen.origin.x + screen.size.w - frame.size.w - 18.0,
+                screen.origin.y + (screen.size.h - frame.size.h) * 0.5,
+            ),
+        );
+    }
+}
+impl Host {
+    pub(crate) fn new(opt: &Panel, window: Id, view: Id, title: &str, frame: Rect, screen: Rect) -> Self {
+        unsafe {
+            number(window, sel("setLevel:\0"), 3);
+            number(window, sel("setCollectionBehavior:\0"), 1 | 16 | 256);
+            flag(window, sel("setHidesOnDeactivate:\0"), false);
+            flag(window, sel("setOpaque:\0"), false);
+            flag(window, sel("setHasShadow:\0"), true);
+            put(
+                window,
+                sel("setBackgroundColor:\0"),
+                send(class("NSColor\0"), sel("clearColor\0")),
+            );
+            let native = class("NSGlassEffectView\0");
+            let liquid = opt.glass && !native.is_null();
+            let material = if liquid {
+                native
+            } else {
+                class("NSVisualEffectView\0")
+            };
+            let glass = send_rect(send(material, sel("alloc\0")), sel("initWithFrame:\0"), frame);
+            put(window, sel("setContentView:\0"), glass);
+            if liquid {
+                // Regular glass, with a single foreground content view.
+                set_real(glass, sel("setCornerRadius:\0"), opt.radius);
+                put(glass, sel("setContentView:\0"), view);
+            } else {
+                number(glass, sel("setMaterial:\0"), if opt.glass { 6 } else { 13 });
+                number(glass, sel("setBlendingMode:\0"), 0);
+                number(glass, sel("setState:\0"), 1);
+                flag(glass, sel("setWantsLayer:\0"), true);
+                let layer = send(glass, sel("layer\0"));
+                set_real(layer, sel("setCornerRadius:\0"), opt.radius);
+                flag(layer, sel("setMasksToBounds:\0"), true);
+                put(glass, sel("addSubview:\0"), view);
+            }
+            void(glass, sel("release\0"));
+            panel_position(window, screen);
+            let bar = send(class("NSStatusBar\0"), sel("systemStatusBar\0"));
+            let item = send_real(bar, sel("statusItemWithLength:\0"), -1.0);
+            send(item, sel("retain\0"));
+            let button = send(item, sel("button\0"));
+            let image = pair(
+                class("NSImage\0"),
+                sel("imageWithSystemSymbolName:accessibilityDescription:\0"),
+                string(&opt.symbol),
+                string(title),
+            );
+            if image.is_null() {
+                put(button, sel("setTitle:\0"), string(title));
+            } else {
+                put(button, sel("setImage:\0"), image);
+            }
+            put(button, sel("setToolTip:\0"), string(title));
+            put(button, sel("setTarget:\0"), view);
+            put(button, sel("setAction:\0"), sel("togglePanel:\0") as Id);
+            let mut host = Self {
+                item,
+                handler: NIL,
+                key: NIL,
+                edge: false,
+                items: Vec::new(),
+            };
+            if let Some(code) = opt.hot_key {
+                let desc = Pair {
+                    class: 0x6b657962,
+                    kind: 5,
+                };
+                let ident = Pair {
+                    class: 0x524b504c,
+                    kind: 1,
+                };
+                let target = GetApplicationEventTarget();
+                if InstallEventHandler(target, hot, 1, &desc, NIL, &mut host.handler) != 0
+                    || RegisterEventHotKey(code as u32, 0x1800, ident, target, 0, &mut host.key) != 0
+                {
+                    post(Input::ShortcutUnavailable);
+                }
+            }
+            host
+        }
+    }
+    pub(crate) fn sync_menu(&mut self, view: Id, items: Vec<MenuItem>, logical: Size) {
+        unsafe {
+            if items != self.items {
+                let m = if items.is_empty() { NIL } else { menu(&items, view) };
+                put(self.item, sel("setMenu:\0"), m);
+                self.items = items;
+            }
+            let pending = POPUP.lock().unwrap().take();
+            if let Some(at) = pending {
+                let bounds = get_rect(view, sel("bounds\0"));
+                let pos = pt(at.x * bounds.size.w / logical.w, at.y * bounds.size.h / logical.h);
+                let m = send(self.item, sel("menu\0"));
+                if !m.is_null() {
+                    popup_at(
+                        m,
+                        sel("popUpMenuPositioningItem:atLocation:inView:\0"),
+                        NIL,
+                        pos,
+                        view,
+                    );
+                }
+            }
+        }
+    }
+    // Direct key events may bypass the system hot-key dispatcher.
+    pub(crate) fn handle_key(&self, opt: &Panel, e: Id) -> bool {
+        unsafe {
+            if !self.key.is_null()
+                && get_int(e, sel("type\0")) == 10
+                && get_int(e, sel("modifierFlags\0")) & 0x1e0000 == 0xc0000
+                && Some(key_code(e, sel("keyCode\0"))) == opt.hot_key
+            {
+                if !get_flag(e, sel("isARepeat\0")) {
+                    toggle_action(NIL, std::ptr::null(), NIL);
+                }
+                return true;
+            }
+        }
+        false
+    }
+    pub(crate) fn update(&mut self, app: Id, win: Id, opt: &Panel, edge_enabled: bool) {
+        unsafe {
+            let action = std::mem::replace(&mut *VISIBILITY.lock().unwrap(), 0);
+            let visible = get_flag(win, sel("isVisible\0"));
+            if action == -1 || (action == 2 && visible) {
+                crate::quicklook::close();
+                put(win, sel("orderOut:\0"), NIL);
+            } else if action > 0 {
+                flag(app, sel("activateIgnoringOtherApps:\0"), true);
+                put(win, sel("makeKeyAndOrderFront:\0"), NIL);
+            }
+            if !edge_enabled
+                || opt.edge_width <= 0.0
+                || get_int(class("NSEvent\0"), sel("pressedMouseButtons\0")) & 1 == 0
+            {
+                self.edge = false;
+                return;
+            }
+            if self.edge {
+                return;
+            }
+            let cursor = get_point(class("NSEvent\0"), sel("mouseLocation\0"));
+            let screens = send(class("NSScreen\0"), sel("screens\0"));
+            for i in 0..get_int(screens, sel("count\0")) as usize {
+                let s = object_at(screens, sel("objectAtIndex:\0"), i);
+                let b = get_rect(s, sel("frame\0"));
+                if b.contains(cursor) && cursor.x >= b.origin.x + b.size.w - opt.edge_width {
+                    let pb = send_id(
+                        class("NSPasteboard\0"),
+                        sel("pasteboardWithName:\0"),
+                        string("Apple CFPasteboard drag"),
+                    );
+                    if !send_id(pb, sel("availableTypeFromArray:\0"), accepted_types()).is_null() {
+                        let available = get_rect(s, sel("visibleFrame\0"));
+                        let win_size = get_rect(win, sel("frame\0")).size;
+                        let top = available.origin.y + available.size.h - win_size.h;
+                        let y = (cursor.y - win_size.h * 0.5).min(top).max(available.origin.y);
+                        origin(
+                            win,
+                            sel("setFrameOrigin:\0"),
+                            pt(available.origin.x + available.size.w - win_size.w, y),
+                        );
+                        void(win, sel("orderFrontRegardless\0"));
+                        self.edge = true;
+                    }
+                }
+            }
+        }
+    }
+    pub(crate) fn close(&self) {
+        unsafe {
+            if !self.key.is_null() {
+                UnregisterEventHotKey(self.key);
+            }
+            if !self.handler.is_null() {
+                RemoveEventHandler(self.handler);
+            }
+            let bar = send(class("NSStatusBar\0"), sel("systemStatusBar\0"));
+            put(bar, sel("removeStatusItem:\0"), self.item);
+            void(self.item, sel("release\0"));
+        }
+    }
+}

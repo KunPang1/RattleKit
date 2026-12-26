@@ -23,6 +23,9 @@ fn rgba(c: Color) -> [f64; 4] {
 }
 
 enum Op {
+    Icon(Rect, String),
+    Thumbnail(Rect, String),
+    Symbol(Rect, String, Color),
     Box(Rect, f64, Color, f64),
     Oval(Rect, Color, f64),
     Path(Vec<Point>, Color, f64),
@@ -39,6 +42,9 @@ enum Op {
 /// An owned display list, so AppKit never has to borrow the caller's state.
 pub struct Canvas {
     ops: Vec<Op>,
+    pub(crate) sources: Vec<(Rect, Vec<String>)>,
+    pub(crate) transparent: bool,
+    pub dark: bool,
     depth: usize,
     pub width: f64,
     pub height: f64,
@@ -47,10 +53,29 @@ impl Canvas {
     pub fn new(width: f64, height: f64) -> Self {
         Self {
             ops: Vec::new(),
+            sources: Vec::new(),
+            transparent: false,
+            dark: false,
             depth: 0,
             width,
             height,
         }
+    }
+    /// Register a file drag source in logical window coordinates for this frame.
+    pub fn drag_files(&mut self, area: Rect, paths: &[String]) {
+        if !paths.is_empty() {
+            self.sources.push((area, paths.to_vec()));
+        }
+    }
+    pub fn symbol(&mut self, area: Rect, name: &str, color: Color) {
+        self.ops.push(Op::Symbol(area, name.to_string(), color));
+    }
+    pub fn file_icon(&mut self, area: Rect, path: &str) {
+        self.ops.push(Op::Icon(area, path.to_string()));
+    }
+    /// Aspect-fit the first image frame or use the Finder icon if unavailable.
+    pub fn file_thumbnail(&mut self, area: Rect, path: &str) {
+        self.ops.push(Op::Thumbnail(area, path.to_string()));
     }
     pub fn fill(&mut self, area: Rect, radius: f64, color: Color) {
         self.ops.push(Op::Box(area, radius, color, 0.0));
@@ -81,7 +106,11 @@ impl Canvas {
     }
     pub fn gradient(&mut self, area: Rect, top: Color, bottom: Color) {
         self.clip(area, false);
-        self.linear_gradient(area.origin, pt(area.origin.x, area.origin.y + area.size.h), &[top, bottom]);
+        self.linear_gradient(
+            area.origin,
+            pt(area.origin.x, area.origin.y + area.size.h),
+            &[top, bottom],
+        );
         self.pop();
     }
     /// Fill the current clip with evenly spaced colors, extending the end colors.
@@ -217,6 +246,35 @@ fn paint(c: Id, color: Color, width: f64) {
     }
 }
 
+fn draw_fitted(img: Id, r: Rect) {
+    if img.is_null() {
+        return;
+    }
+    unsafe {
+        let dim = image_size(img, sel("size\0"));
+        if dim.w <= 0.0 || dim.h <= 0.0 {
+            return;
+        }
+        let k = fit(r, dim.w, dim.h);
+        let area = rect(
+            r.center().x - dim.w * k * 0.5,
+            r.center().y - dim.h * k * 0.5,
+            dim.w * k,
+            dim.h * k,
+        );
+        draw_image(
+            img,
+            sel("drawInRect:fromRect:operation:fraction:respectFlipped:hints:\0"),
+            area,
+            rect(0.0, 0.0, 0.0, 0.0),
+            2,
+            1.0,
+            true,
+            NIL,
+        );
+    }
+}
+
 // Only called by the flipped NSView's drawRect on the main thread.
 pub(crate) fn render(scene: &Canvas, bounds: Rect) {
     unsafe {
@@ -229,9 +287,11 @@ pub(crate) fn render(scene: &Canvas, bounds: Rect) {
         }
         let scale = fit(bounds, scene.width, scene.height);
         CGContextSaveGState(c);
-        CGContextSetRGBFillColor(c, 0.045, 0.06, 0.12, 1.0);
-        CGContextAddRect(c, bounds);
-        CGContextFillPath(c);
+        if !scene.transparent {
+            CGContextSetRGBFillColor(c, 0.045, 0.06, 0.12, 1.0);
+            CGContextAddRect(c, bounds);
+            CGContextFillPath(c);
+        }
         CGContextTranslateCTM(
             c,
             (bounds.size.w - scene.width * scale) / 2.0,
@@ -243,11 +303,51 @@ pub(crate) fn render(scene: &Canvas, bounds: Rect) {
         CGContextSetLineJoin(c, 1);
         CGContextSetLineCap(c, 1);
         // Borrow the AppKit sRGB space so shapes and NSColor text share one palette.
-        let cs = send(send(class("NSColorSpace\0"), sel("sRGBColorSpace\0")), sel("CGColorSpace\0"));
+        let cs = send(
+            send(class("NSColorSpace\0"), sel("sRGBColorSpace\0")),
+            sel("CGColorSpace\0"),
+        );
         CGContextSetFillColorSpace(c, cs);
         CGContextSetStrokeColorSpace(c, cs);
         for op in &scene.ops {
             match op {
+                Op::Symbol(r, name, color) => {
+                    let v = rgba(*color);
+                    let tint = send_color(
+                        class("NSColor\0"),
+                        sel("colorWithSRGBRed:green:blue:alpha:\0"),
+                        v[0],
+                        v[1],
+                        v[2],
+                        v[3],
+                    );
+                    let config = send_id(
+                        class("NSImageSymbolConfiguration\0"),
+                        sel("configurationWithHierarchicalColor:\0"),
+                        tint,
+                    );
+                    let base = pair(
+                        class("NSImage\0"),
+                        sel("imageWithSystemSymbolName:accessibilityDescription:\0"),
+                        string(name),
+                        NIL,
+                    );
+                    let img = send_id(base, sel("imageWithSymbolConfiguration:\0"), config);
+                    draw_fitted(img, *r);
+                }
+                Op::Icon(r, path) => draw_fitted(crate::desktop::icon(path), *r),
+                Op::Thumbnail(r, path) => {
+                    let pixels = (r.size.w.max(r.size.h) * scale * 2.0).ceil().clamp(1.0, 512.0) as usize;
+                    let img = crate::desktop::thumbnail(path, pixels);
+                    draw_fitted(
+                        if img.is_null() {
+                            crate::desktop::icon(path)
+                        } else {
+                            img
+                        },
+                        *r,
+                    );
+                }
                 Op::Box(r, k, col, w) => {
                     box_path(c, *r, *k);
                     paint(c, *col, *w);
@@ -276,7 +376,12 @@ pub(crate) fn render(scene: &Canvas, bounds: Rect) {
                     for color in colors {
                         values.extend_from_slice(&rgba(*color));
                     }
-                    let g = CGGradientCreateWithColorComponents(cs, values.as_ptr(), std::ptr::null(), colors.len());
+                    let g = CGGradientCreateWithColorComponents(
+                        cs,
+                        values.as_ptr(),
+                        std::ptr::null(),
+                        colors.len(),
+                    );
                     if !g.is_null() {
                         CGContextDrawLinearGradient(c, g, *from, *to, 3);
                         CGGradientRelease(g);

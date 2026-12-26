@@ -1,0 +1,97 @@
+#![dialect(Rust)]
+#![targets("aarch64-macos")]
+use rattlekit::desktop::{self, Input, MenuItem, Panel};
+use rattlekit::{App, Canvas, Event, Window, pt, quicklook, rect, run_panel};
+
+struct Shelf {
+    files: Vec<String>,
+    quit: bool,
+}
+impl App for Shelf {
+    fn status_menu(&self) -> Vec<MenuItem> {
+        vec![
+            MenuItem::action(1, "Show / Hide Shelf", true),
+            MenuItem::action(2, "Clear", !self.files.is_empty()),
+            MenuItem::Separator,
+            MenuItem::action(3, "Quit Shelf", true),
+        ]
+    }
+    fn menu_action(&mut self, id: isize) {
+        match id {
+            1 => desktop::toggle_panel(),
+            2 => {
+                quicklook::close();
+                self.files.clear();
+            }
+            3 => self.quit = true,
+            _ => {}
+        }
+    }
+    fn accepts_files(&self) -> bool {
+        true
+    }
+    fn finished(&self) -> bool {
+        self.quit
+    }
+    fn desktop(&mut self, e: Input) {
+        match e {
+            Input::Files(paths) => {
+                quicklook::close();
+                self.files = paths;
+            }
+            Input::Command(12) => self.quit = true,
+            _ => {}
+        }
+    }
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::Key {
+                code: 49,
+                repeat: false,
+                ..
+            } => {
+                quicklook::toggle(&self.files, 0);
+            }
+            Event::Key {
+                code: 53,
+                repeat: false,
+                ..
+            } => desktop::hide_panel(),
+            _ => {}
+        }
+    }
+    fn draw(&self, c: &mut Canvas) {
+        let area = rect(0.0, 0.0, c.width, c.height);
+        let ink = if c.dark { 0xffffff } else { 0x17191e };
+        if self.files.is_empty() {
+            c.text("Drop files here", pt(160.0, 48.0), 18.0, ink);
+        } else {
+            c.drag_files(area, &self.files);
+            c.text(
+                &format!("Drag out · {}", self.files.len()),
+                pt(160.0, 48.0),
+                18.0,
+                ink,
+            );
+        }
+        c.text(
+            "Space previews   ·   Esc hides   ·   ⌘Q quits",
+            pt(160.0, 84.0),
+            12.0,
+            ink,
+        );
+    }
+}
+fn main() -> u8 {
+    let mut opt = Panel::new("tray.fill");
+    opt.glass = true;
+    opt.edge_width = 12.0;
+    run_panel(
+        Window::new("Shelf", 320.0, 120.0),
+        opt,
+        &mut Shelf {
+            files: Vec::new(),
+            quit: false,
+        },
+    )
+}

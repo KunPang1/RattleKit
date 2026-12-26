@@ -4,7 +4,7 @@
 
 一个面向 Apple Silicon 的单窗口 Rattle 图形库。应用用 `use rattlekit::{App, Canvas, Event, Window, run};` 引用库。窗口和输入由 AppKit 提供，画布使用 CoreGraphics 与 AppKit 的文字绘制。无需 Swift、Rust 编译器、WebView 或 SDL。
 
-[游戏示例《星际邮差》](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [最小交互示例](examples/hello/src/main.rt) · [MIT 许可](LICENSE)
+[文件托盘 DropDock](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/DropDock/README.zh-CN.md) · [游戏示例《星际邮差》](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [最小交互示例](examples/hello/src/main.rt) · [MIT 许可](LICENSE)
 
 ## 跑通第一个窗口
 
@@ -79,6 +79,40 @@ open build/Hello.app
 | text、label | 单行系统字体，支持中文。label 最后一个参数 0、0.5、1 分别表示左、中、右锚点 |
 | push、clip、pop | 平移、顺时针弧度旋转、缩放、矩形或椭圆裁剪。每次 push 或裁剪对应一次 pop |
 | clip_round(area, radius)、clip_polygon(points) | 圆角矩形和闭合多边形裁剪。多边形至少传入三个顶点 |
+
+## 桌面面板和文件传递
+
+[最小托盘示例](examples/shelf/src/main.rt) 可以接收 Finder 文件并拖出。执行 `bin/build examples/shelf/src/main.rt build/shelf` 后运行 `build/shelf`。[桌面模块](src/desktop.rt) 封装 AppKit 与 Carbon。界面调用请放在主线程，每个进程选择 `run` 或 `run_panel` 运行一次。
+
+| 接口 | 用法 |
+| --- | --- |
+| `desktop::Panel::new("tray.fill")`、`run_panel(window, options, &mut app)` | 跨桌面的单个半透明浮窗和菜单栏图标。用 `handle` 指定可拖动的逻辑矩形，`edge_width` 指定拖入唤起的右边缘宽度，`hot_key` 指定与 Control–Option 组合的虚拟键码 |
+| `Panel.glass = true` | macOS 26 及以上用原生 [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview)，旧版回退到 NSVisualEffectView。画布背景需保留透明。 |
+| `App::appearance()`、`Canvas.dark` | 返回 `desktop::Appearance` 的 System、Light 或 Dark。默认跟随系统，绘制时读取实际深浅色。 |
+| `App::status_menu()`、`App::menu_action(id)` | 返回 `desktop::MenuItem` 列表，可包含操作、勾选项、分隔线和子菜单。主循环收到选中项的 ID。空列表沿用单击切换显隐。 |
+| `desktop::popup_status_menu(at)`、`desktop::toggle_panel()` | 在画布逻辑坐标处弹出同一个菜单，或切换面板显隐。 |
+| `App::edge_enabled()`、`desktop::prompt_with_buttons` | 保留阈值并动态启停边缘唤出，或指定本地化的确定和取消按钮文字。 |
+| `desktop::show_panel()`、`desktop::hide_panel()` | 下一轮事件循环切换显隐。快捷键注册失败会收到 `Input::ShortcutUnavailable` |
+| `App::accepts_files`、`App::desktop` | 返回 true 可接收 `Input::Files(Vec<String>)` 和 `Input::Hover`。面板通过 `Input::Command` 接收组合键，滚动事件返回垂直增量 |
+| `Canvas::drag_files(area, paths)` | 每帧在逻辑矩形上注册仅复制的文件拖出区域，结果通过 `Input::DragEnded` 返回。源文件需要存在 |
+| [`quicklook::show(&paths, index)`、`toggle`、`close`](src/quicklook.rt) | 主窗口可见时在主线程调用，传入绝对路径列表及从零开始的索引。无法打开时返回 false。[托盘示例](examples/shelf/src/main.rt) 演示如何绑定空格键（49）并过滤长按。 |
+| `quicklook::is_visible()`、`quicklook::current_index()`、`App::preview_changed(index)` | 查询原生预览窗口状态或跟随选中项。空格和 Esc 关闭预览，方向键切换多文件列表。替换列表前先关闭预览。 |
+| `App::double_click(point)` | 第二次鼠标抬起后的可选回调。 |
+| `Canvas::file_thumbnail(area, path)` | 使用 ImageIO 按原比例和拍摄方向显示缩略图。按路径、修改时间、文件大小和分辨率在内存中缓存。非图片和解码失败的文件使用 Finder 图标。 |
+| `Canvas::file_icon`、`Canvas::symbol` | 在矩形内绘制 Finder 文件图标或系统符号 |
+| `desktop::paste()`、`desktop::copy_files(paths)` | 按需读取文件、PNG 数据、文字，或复制文件引用。测试可用 `with_clipboard(true, callback)` 创建隔离剪贴板 |
+| `desktop::choose_files_at(prompt, folders_only, multiple, directory)` | 用 `Some(目录绝对路径)` 设置初始目录，传入 `None` 时使用系统默认位置。 |
+| `desktop::choose_files(prompt, folders_only, multiple)`、`prompt`、`reveal`、`downloads` | 原生文件选择、文本输入、Finder 定位和下载目录查询 |
+| `files::export(paths, directory, &job)` | 在后台线程处理大文件。[Export](src/files.rt) 支持 ZIP、编号副本和 JPEG 或 PNG 转换，使用绝对路径，返回输出路径或错误信息 |
+
+[桌面测试](tests/desktop.rt) 涵盖隔离剪贴板、同名保护、图片转换、压缩包校验及失败场景。导出时用系统工具和私有暂存目录，拒绝顶层符号链接、源目录内的目标和非法前缀，最终提交时禁止覆盖已有文件。
+
+运行 `bin/test` 后，可在图形登录会话中运行[快速查看测试](tests/quicklook.rt)。测试会短暂打开原生预览面板，切换文件，并检查关闭后能否重新打开。
+
+```sh
+bin/build tests/quicklook.rt build/quicklook
+build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
+```
 
 ## 范围与致谢
 

@@ -3,11 +3,14 @@
 #![targets("aarch64-macos")]
 
 mod canvas;
+pub mod desktop;
+pub mod files;
 mod objc;
+pub mod quicklook;
 mod window;
 pub use canvas::{Canvas, Color, fade};
 pub use objc::{Point, Rect, Size, rect};
-pub use window::{App, Event, Window, load_int, play, run, save_int, snapshot};
+pub use window::{App, Event, Window, load_int, play, run, run_panel, save_int, snapshot};
 
 pub fn pt(x: f64, y: f64) -> Point {
     Point { x, y }

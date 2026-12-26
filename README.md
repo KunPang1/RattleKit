@@ -4,7 +4,7 @@
 
 Build a native, single-window macOS app in Rattle on Apple Silicon. RattleKit uses AppKit for windows, input and text, and Core Graphics for 2D drawing. You can build the library and your app without Swift, a Rust compiler, WebView or SDL.
 
-[OrbitPost game](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Counter example](examples/hello/src/main.rt) · [MIT license](LICENSE)
+[DropDock file shelf](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/DropDock) · [OrbitPost game](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Counter example](examples/hello/src/main.rt) · [MIT license](LICENSE)
 
 ## Run the counter
 
@@ -77,6 +77,40 @@ Each call to `draw` records a complete frame in [Canvas](src/canvas.rt). AppKit 
 | `text`, `label` | Draw a single line in the system font. The final label anchor is 0 for left, 0.5 for center and 1 for right. |
 | `push`, `clip`, `pop` | Translate, rotate clockwise in radians, scale or clip to a rectangle or ellipse. Pair each push or clip with one pop. |
 | `clip_round(area, radius)`, `clip_polygon(points)` | Clip to a rounded rectangle or a closed polygon. Supply at least three vertices for a polygon. |
+
+## Desktop panels and file transfer
+
+The [shelf example](examples/shelf/src/main.rt) accepts Finder file URLs and lets you drag them back out. Build it with `bin/build examples/shelf/src/main.rt build/shelf` and run `build/shelf`. The [desktop module](src/desktop.rt) wraps AppKit and Carbon. Keep UI calls on the main thread. Choose either `run` or `run_panel` once per process.
+
+| API | Use |
+| --- | --- |
+| `desktop::Panel::new("tray.fill")`, `run_panel(window, options, &mut app)` | One floating, translucent accessory window across Spaces with a status item. Set `handle` to a draggable logical rectangle, `edge_width` to a right-edge reveal threshold in points and `hot_key` to a virtual key code for Control–Option plus that key. |
+| `Panel.glass = true` | Use regular [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview) on macOS 26+, with an NSVisualEffectView fallback. Keep the canvas background transparent. |
+| `App::appearance()`, `Canvas.dark` | Return `desktop::Appearance::{System, Light, Dark}`. Read the resolved appearance when drawing. System is the default. |
+| `App::status_menu()`, `App::menu_action(id)` | Return a vector of `desktop::MenuItem` actions, checked choices, separators or submenus. The panel sends selected IDs to the application loop. An empty menu preserves the one-click toggle. |
+| `desktop::popup_status_menu(at)`, `desktop::toggle_panel()` | Open the same menu at a logical canvas point or toggle visibility. |
+| `App::edge_enabled()`, `desktop::prompt_with_buttons` | Temporarily disable edge reveal without removing its threshold, or supply localized confirmation and cancellation labels. |
+| `desktop::show_panel()`, `desktop::hide_panel()` | Change panel visibility on the next event loop pass. Handle `Input::ShortcutUnavailable` if another app owns the shortcut. |
+| `App::accepts_files`, `App::desktop` | Return true to receive `Input::Files(Vec<String>)` and `Input::Hover`. Panel command keys use `Input::Command`. Scroll events carry vertical deltas. |
+| `Canvas::drag_files(area, paths)` | Register copy-only file URLs for a logical hit area each frame. Handle `Input::DragEnded` for the result. The source must exist. |
+| [`quicklook::show(&paths, index)`, `toggle`, `close`](src/quicklook.rt) | Call on the main thread with a visible window, absolute paths and a zero-based index. Show or toggle returns false for unavailable input. Bind Space (49) without key repeat as in the [shelf example](examples/shelf/src/main.rt). |
+| `quicklook::is_visible()`, `quicklook::current_index()`, `App::preview_changed(index)` | Query the native panel or follow its selection. Space and Esc dismiss it. Arrows navigate a multi-file preview. Close it before replacing the underlying list. |
+| `App::double_click(point)` | Optional callback following the second mouse-up. |
+| `Canvas::file_thumbnail(area, path)` | Fit an orientation-corrected ImageIO thumbnail into a rectangle. The in-memory cache uses the path, modification time, size and resolution. Unsupported files and decode failures use Finder icons. |
+| `Canvas::file_icon`, `Canvas::symbol` | Draw Finder icons and system symbols in a rectangle. |
+| `desktop::paste()`, `desktop::copy_files(paths)` | Read file URLs, PNG data or text on demand, or copy file URLs. `with_clipboard(true, callback)` gives tests a private board. |
+| `desktop::choose_files_at(prompt, folders_only, multiple, directory)` | Pass `Some(absolute_directory)` to choose the initial folder or `None` to use the system default. |
+| `desktop::choose_files(prompt, folders_only, multiple)`, `prompt`, `reveal`, `downloads` | Show a native file picker, ask for text, reveal a file in Finder or resolve Downloads. |
+| `files::export(paths, directory, &job)` | Run on a worker for large inputs. [Export](src/files.rt) supports ZIP archives, numbered copies and JPEG/PNG conversion. Returns a new output path or a message. Use absolute paths. |
+
+The [desktop tests](tests/desktop.rt) exercise a private pasteboard, collision handling, conversion, ZIP validation and failure cases. File exports use system utilities and a private staging directory. They reject top-level symbolic links, destinations inside an input and invalid prefixes. The final rename refuses to replace existing output.
+
+To exercise [Quick Look](tests/quicklook.rt) in a graphical session, run these commands after `bin/test`. The test briefly opens the native preview panel, switches files and checks that it can reopen after dismissal.
+
+```sh
+bin/build tests/quicklook.rt build/quicklook
+build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
+```
 
 ## Scope and credits
 

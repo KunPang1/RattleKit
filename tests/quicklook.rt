@@ -1,0 +1,70 @@
+#![dialect(Rust)]
+#![targets("aarch64-macos")]
+// Run in a graphical session with a text file and an image as arguments.
+use rattlekit::{App, Canvas, Event, Window, desktop::Panel, quicklook, run_panel};
+struct Probe {
+    files: Vec<String>,
+    step: usize,
+    next: f64,
+    selection: Option<usize>,
+}
+impl App for Probe {
+    fn draw(&self, _: &mut Canvas) {}
+    fn frame_rate(&self) -> u32 {
+        15
+    }
+    fn finished(&self) -> bool {
+        self.step == 6
+    }
+    fn preview_changed(&mut self, index: usize) {
+        self.selection = Some(index);
+    }
+    fn event(&mut self, e: Event) {
+        let Event::Tick(t) = e else {
+            return;
+        };
+        if t < self.next {
+            return;
+        }
+        self.next = t + 0.4;
+        match self.step {
+            0 => assert!(quicklook::show(&self.files, 1)),
+            1 => {
+                assert_eq!(quicklook::current_index(), Some(1));
+                assert_eq!(self.selection, Some(1));
+                assert!(quicklook::show(&self.files, 0));
+            }
+            2 => {
+                assert_eq!(self.selection, Some(0));
+                assert!(quicklook::toggle(&self.files, 0));
+            }
+            3 => {
+                assert!(!quicklook::is_visible());
+                assert!(quicklook::toggle(&self.files, 1));
+            }
+            4 => {
+                assert_eq!(quicklook::current_index(), Some(1));
+                quicklook::close();
+            }
+            _ => {
+                assert!(!quicklook::is_visible());
+                println!("Quick Look panel, selection, toggle and reopen passed");
+            }
+        }
+        self.step += 1;
+    }
+}
+fn main() -> u8 {
+    let files: Vec<String> = std::env::args().skip(1).collect();
+    assert!(files.len() >= 2);
+    run_panel(
+        Window::new("Quick Look Test", 160.0, 80.0),
+        Panel::new("tray"),
+        &mut Probe {
+            files,
+            step: 0,
+            next: 0.3,
+            selection: None,
+        },
+    )
+}

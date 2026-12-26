@@ -1,0 +1,204 @@
+// Local exports. System utilities receive separate argv entries, never shell text.
+use std::ffi::CString;
+use std::fs;
+use std::os::darwin::process::Command;
+
+unsafe extern "C" {
+    fn mkdtemp(template: *mut u8) -> *mut u8;
+    fn renamex_np(from: *const u8, to: *const u8, flags: u32) -> i32;
+}
+
+pub fn private_folder(parent: &str) -> Result<String, String> {
+    if !parent.starts_with('/') || parent.contains('\0') {
+        return Err("Choose an absolute folder path.".to_string());
+    }
+    let mut buf = format!("{}/.rk-XXXXXX\0", parent.trim_end_matches('/')).into_bytes();
+    if unsafe { mkdtemp(buf.as_mut_ptr()) }.is_null() {
+        return Err("Cannot create a folder here.".to_string());
+    }
+    buf.pop();
+    Ok(String::from_utf8(buf).unwrap())
+}
+
+pub fn name(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or("")
+}
+pub fn extension(path: &str) -> &str {
+    let n = name(path);
+    if let Some((base, ext)) = n.rsplit_once('.') {
+        if !base.is_empty() {
+            return ext;
+        }
+    }
+    ""
+}
+fn stem(path: &str) -> &str {
+    let n = name(path);
+    let ext = extension(n);
+    if ext.is_empty() {
+        n
+    } else {
+        &n[..n.len() - ext.len() - 1]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Format {
+    Png,
+    Jpeg,
+}
+#[derive(Clone)]
+pub enum Export {
+    Zip(String),
+    Numbered(String),
+    Images {
+        format: Format,
+        max_edge: u32,
+        quality: u32,
+    },
+}
+pub fn is_image(path: &str) -> bool {
+    matches!(
+        extension(path).to_lowercase().as_str(),
+        "jpeg" | "jpg" | "png" | "tiff" | "tif" | "gif" | "heic" | "webp" | "bmp"
+    )
+}
+fn valid(s: &str) -> bool {
+    !s.trim().is_empty()
+        && !s.starts_with('.')
+        && !s.contains('/')
+        && !s.contains(':')
+        && !s.contains('\0')
+        && s.len() <= 160
+}
+pub fn output_name(job: &Export, path: &str, index: usize) -> String {
+    match job {
+        Export::Zip(_) => name(path).to_string(),
+        Export::Numbered(prefix) => {
+            let mut n = format!("{}-{:03}", prefix, index + 1);
+            let ext = extension(path);
+            if !ext.is_empty() && !fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false) {
+                n.push('.');
+                n.push_str(ext);
+            }
+            n
+        }
+        Export::Images { format, .. } => {
+            let ext = if *format == Format::Png { "png" } else { "jpg" };
+            format!("{}.{}", stem(path), ext)
+        }
+    }
+}
+fn unique(dir: &str, n: &str) -> Result<String, String> {
+    for i in 1..10000 {
+        let path = if i == 1 {
+            format!("{}/{}", dir, n)
+        } else if extension(n).is_empty() {
+            format!("{}/{} {}", dir, n, i)
+        } else {
+            format!("{}/{} {}.{}", dir, stem(n), i, extension(n))
+        };
+        if fs::symlink_metadata(&path).is_err() {
+            return Ok(path);
+        }
+    }
+    Err("Too many files with the same name.".to_string())
+}
+fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
+    if cmd.output().map(|o| o.status.success()).unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(format!("Could not process {}.", what))
+    }
+}
+fn canonical(path: &str) -> Result<String, String> {
+    let p = fs::canonicalize(path).map_err(|_| format!("Missing or unavailable: {}", name(path)))?;
+    Ok(p.to_string_lossy().to_string())
+}
+/// Export a ZIP or a new folder. Stage beside the destination, then publish
+/// with Darwin RENAME_EXCL so another writer cannot be overwritten.
+pub fn export(paths: &[String], directory: &str, job: &Export) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("No files selected.".to_string());
+    }
+    let dir = canonical(directory)?;
+    let target = match job {
+        Export::Zip(n) => {
+            if !valid(n) {
+                return Err("Choose a valid archive name.".to_string());
+            }
+            format!("{}.zip", n)
+        }
+        Export::Numbered(n) => {
+            if !valid(n) {
+                return Err("Choose a simple prefix without / or :".to_string());
+            }
+            format!("{} copies", n)
+        }
+        Export::Images { .. } => "Converted images".to_string(),
+    };
+    for path in paths {
+        if !path.starts_with('/') || name(path).is_empty() || name(path) == "." || name(path) == ".." {
+            return Err("Choose files or folders by absolute path.".to_string());
+        }
+        let src = canonical(path)?;
+        if src == dir || dir.starts_with(&format!("{}/", src)) || src == "/" {
+            return Err("Choose a destination outside the input folders.".to_string());
+        }
+        let info = fs::symlink_metadata(path).map_err(|_| "Cannot read item.".to_string())?;
+        if !info.is_file() && !info.is_dir() {
+            return Err("Only regular files and folders can be exported.".to_string());
+        }
+    }
+    let tmp = private_folder(&dir)?;
+    let result = stage(paths, &dir, &tmp, &target, job);
+    let _ = fs::remove_dir_all(&tmp);
+    result
+}
+fn stage(paths: &[String], dir: &str, tmp: &str, target: &str, job: &Export) -> Result<String, String> {
+    let folder = format!("{}/items", tmp);
+    fs::create_dir(&folder).map_err(|_| "Cannot create export folder.".to_string())?;
+    for (i, path) in paths.iter().enumerate() {
+        let filename = output_name(job, path, i);
+        let out = unique(&folder, &filename)?;
+        if let Export::Images {
+            format,
+            max_edge,
+            quality,
+        } = job
+        {
+            let mut cmd = Command::new("/usr/bin/sips");
+            let kind = if *format == Format::Png { "png" } else { "jpeg" };
+            cmd.args(&["-s", "format", kind]);
+            if *format == Format::Jpeg {
+                cmd.args(&["-s", "formatOptions", &quality.clamp(&1, &100).to_string()]);
+            }
+            if *max_edge > 0 {
+                cmd.args(&["-Z", &max_edge.to_string()]);
+            }
+            cmd.args(&[path, "--out", &out]);
+            run(&mut cmd, name(path))?;
+            if !fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+                return Err("Image conversion failed.".to_string());
+            }
+        } else {
+            run(Command::new("/usr/bin/ditto").args(&[path, &out]), name(path))?;
+        }
+    }
+    let mut ready = folder;
+    if let Export::Zip(_) = job {
+        let zip = format!("{}/archive.zip", tmp);
+        run(
+            Command::new("/usr/bin/ditto").args(&["-c", "-k", "--norsrc", &ready, &zip]),
+            "ZIP",
+        )?;
+        ready = zip;
+    }
+    let dest = unique(dir, target)?;
+    let a = CString::new(ready.as_str()).unwrap();
+    let b = CString::new(dest.as_str()).unwrap();
+    if unsafe { renamex_np(a.as_ptr().cast(), b.as_ptr().cast(), 4) } != 0 {
+        return Err("Could not save. Check permissions and try again.".to_string());
+    }
+    Ok(dest)
+}

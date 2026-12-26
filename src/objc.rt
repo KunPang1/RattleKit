@@ -49,6 +49,8 @@ unsafe extern "C" {
     pub fn add_flag(class: Id, sel: Sel, f: extern "C" fn(Id, Sel) -> bool, types: *const u8) -> bool;
 
     #[link_name = "objc_msgSend"]
+    pub fn popup_at(to: Id, sel: Sel, item: Id, at: Point, view: Id) -> bool;
+    #[link_name = "objc_msgSend"]
     pub fn send(to: Id, sel: Sel) -> Id;
     #[link_name = "objc_msgSend"]
     pub fn send_id(to: Id, sel: Sel, a: Id) -> Id;
@@ -81,7 +83,13 @@ unsafe extern "C" {
     /// `nextEventMatchingMask:untilDate:inMode:dequeue:`.
     #[link_name = "objc_msgSend"]
     pub fn next_event(to: Id, sel: Sel, mask: u64, until: Id, mode: Id, take: bool) -> Id;
-    fn CFStringCreateWithBytes(alloc: Id, bytes: *const u8, len: isize, encoding: u32, external: bool) -> Id;
+    fn CFStringCreateWithBytes(
+        alloc: Id,
+        bytes: *const u8,
+        len: isize,
+        encoding: u32,
+        external: bool,
+    ) -> Id;
 }
 /// Keep selector registration out of line.
 #[inline(never)]
@@ -141,4 +149,108 @@ unsafe extern "C" {
     #[link_name = "objc_msgSend"]
     pub fn add_item(obj: Id, s: Sel, title: Id, action: Sel, key: Id) -> Id;
     pub fn pthread_main_np() -> i32;
+}
+
+unsafe extern "C" {
+    #[link_name = "objc_msgSend"]
+    pub fn number(to: Id, sel: Sel, n: isize);
+    #[link_name = "objc_msgSend"]
+    pub fn object_at(to: Id, sel: Sel, i: usize) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn pair(to: Id, sel: Sel, a: Id, b: Id) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn triple(to: Id, sel: Sel, a: Id, b: Id, c: Id) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn bool_pair(to: Id, sel: Sel, a: Id, b: Id) -> bool;
+    #[link_name = "objc_msgSend"]
+    pub fn origin(to: Id, sel: Sel, point: Point);
+    #[link_name = "objc_msgSend"]
+    pub fn real(to: Id, sel: Sel) -> f64;
+    #[link_name = "objc_msgSend"]
+    pub fn set_real(to: Id, sel: Sel, n: f64);
+    #[link_name = "objc_msgSend"]
+    pub fn draw_image(
+        to: Id,
+        sel: Sel,
+        r: Rect,
+        from: Rect,
+        op: isize,
+        opacity: f64,
+        flipped: bool,
+        hints: Id,
+    );
+    #[link_name = "class_addMethod"]
+    pub fn add_bool(cls: Id, sel: Sel, imp: extern "C" fn(Id, Sel, Id) -> bool, types: *const u8)
+    -> bool;
+    #[link_name = "class_addMethod"]
+    pub fn add_mask(
+        cls: Id,
+        sel: Sel,
+        imp: extern "C" fn(Id, Sel, Id) -> usize,
+        types: *const u8,
+    ) -> bool;
+    #[link_name = "class_addMethod"]
+    pub fn add_source(
+        cls: Id,
+        sel: Sel,
+        imp: extern "C" fn(Id, Sel, Id, isize) -> usize,
+        types: *const u8,
+    ) -> bool;
+    #[link_name = "class_addMethod"]
+    pub fn add_end(
+        cls: Id,
+        sel: Sel,
+        imp: extern "C" fn(Id, Sel, Id, Point, usize),
+        types: *const u8,
+    ) -> bool;
+    fn strlen(p: Id) -> usize;
+}
+pub fn text_value(ns: Id) -> String {
+    unsafe {
+        let ptr = send(ns, sel("UTF8String\0"));
+        if ptr.is_null() {
+            return String::new();
+        }
+        let bytes = std::slice::from_raw_parts(ptr, strlen(ptr));
+        std::str::from_utf8(bytes).unwrap_or("").to_string()
+    }
+}
+unsafe extern "C" {
+    #[link_name = "objc_msgSend"]
+    pub fn data_from_bytes(to: Id, sel: Sel, data: *const u8, len: usize) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn directory_urls(to: Id, sel: Sel, directory: usize, domain: usize) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn send_bool(to: Id, sel: Sel, value: bool) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn init_image(to: Id, sel: Sel, cg: Id, size: Size) -> Id;
+    #[link_name = "objc_msgSend"]
+    pub fn image_size(to: Id, sel: Sel) -> Size;
+}
+
+unsafe extern "C" {
+    #[link_name = "class_addMethod"]
+    pub fn add_reopen(
+        cls: Id,
+        sel: Sel,
+        imp: extern "C" fn(Id, Sel, Id, bool) -> bool,
+        types: *const u8,
+    ) -> bool;
+}
+
+unsafe extern "C" {
+    #[link_name = "class_addMethod"]
+    pub fn add_ql_count(
+        cls: Id,
+        sel: Sel,
+        imp: extern "C" fn(Id, Sel, Id) -> isize,
+        types: *const u8,
+    ) -> bool;
+    #[link_name = "class_addMethod"]
+    pub fn add_ql_item(
+        cls: Id,
+        sel: Sel,
+        imp: extern "C" fn(Id, Sel, Id, isize) -> Id,
+        types: *const u8,
+    ) -> bool;
 }

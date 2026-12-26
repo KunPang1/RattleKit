@@ -7,9 +7,25 @@ mkdir -p build
 bin/build examples/hello/src/main.rt build/hello
 bin/app build/hello build/Hello.app local.rattlekit.hello
 bin/build tests/check.rt build/probe
+bin/build tests/desktop.rt build/desktop
 cd build
 ./probe
 test -s probe.png
+./desktop
+cp probe.png Clipboard-001.png
+printf 'invalid image' > invalid.png
+for sample in Clipboard-001.png invalid.png; do
+  ./probe "$sample" icon
+  mv rendered.png finder.png
+  ./probe "$sample" thumbnail
+  if [[ "$sample" == invalid.png ]]; then
+    cmp finder.png rendered.png
+  elif cmp -s finder.png rendered.png; then
+    echo 'Image preview unexpectedly used the Finder icon' >&2
+    exit 1
+  fi
+done
+echo 'Image thumbnails and icon fallback passed'
 sips -g pixelWidth -g pixelHeight probe.png
 if otool -L probe | grep -qi 'libswift'; then echo "Unexpected Swift dependency"; exit 1; fi
 echo "RattleKit smoke test passed"

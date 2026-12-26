@@ -1,0 +1,173 @@
+//! Native Quick Look for the active RattleKit window. Call from the main app loop.
+use crate::objc::*;
+use std::sync::Mutex;
+
+// Quick Look asks for URLs after show() returns. Own the paths until dismissal
+// and never hold their lock across a call into AppKit.
+static FILES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+extern "C" fn accepts(_: Id, _: Sel, _: Id) -> bool {
+    !FILES.lock().unwrap().is_empty()
+}
+extern "C" fn begin(view: Id, _: Sel, panel: Id) {
+    unsafe {
+        put(panel, sel("setDataSource:\0"), view);
+    }
+}
+extern "C" fn end(_: Id, _: Sel, panel: Id) {
+    unsafe {
+        put(panel, sel("setDataSource:\0"), NIL);
+    }
+}
+extern "C" fn count(_: Id, _: Sel, _: Id) -> isize {
+    FILES.lock().unwrap().len() as isize
+}
+extern "C" fn item(_: Id, _: Sel, _: Id, index: isize) -> Id {
+    let path = FILES.lock().unwrap().get(index as usize).cloned();
+    match path {
+        Some(s) => crate::desktop::file_url(&s),
+        None => NIL,
+    }
+}
+pub(crate) fn register(cls: Id) -> bool {
+    unsafe {
+        add_bool(
+            cls,
+            sel("acceptsPreviewPanelControl:\0"),
+            accepts,
+            "B@:@\0".as_ptr(),
+        ) && add_one(cls, sel("beginPreviewPanelControl:\0"), begin, "v@:@\0".as_ptr())
+            && add_one(cls, sel("endPreviewPanelControl:\0"), end, "v@:@\0".as_ptr())
+            && add_ql_count(
+                cls,
+                sel("numberOfPreviewItemsInPreviewPanel:\0"),
+                count,
+                "q@:@\0".as_ptr(),
+            )
+            && add_ql_item(
+                cls,
+                sel("previewPanel:previewItemAtIndex:\0"),
+                item,
+                "@@:@q\0".as_ptr(),
+            )
+    }
+}
+
+fn shared() -> Id {
+    unsafe { send(class("QLPreviewPanel\0"), sel("sharedPreviewPanel\0")) }
+}
+fn active() -> Id {
+    if unsafe { pthread_main_np() } == 0 || FILES.lock().unwrap().is_empty() {
+        return NIL;
+    }
+    let panel = shared();
+    if unsafe { get_flag(panel, sel("isVisible\0")) } {
+        panel
+    } else {
+        NIL
+    }
+}
+/// Show a snapshot of absolute paths, starting at a zero-based index.
+/// Returns false if the initial item is unavailable or no window has control.
+pub fn show(paths: &[String], index: usize) -> bool {
+    if unsafe { pthread_main_np() } == 0
+        || index >= paths.len()
+        || paths.iter().any(|p| !p.starts_with('/') || p.contains('\0'))
+        || std::fs::metadata(&paths[index]).is_err()
+    {
+        return false;
+    }
+    {
+        let mut files = FILES.lock().unwrap();
+        if files.as_slice() != paths {
+            *files = paths.to_vec();
+        }
+    }
+    unsafe {
+        let panel = shared();
+        // Ordering the panel in starts the controller handoff on first use.
+        put(panel, sel("makeKeyAndOrderFront:\0"), NIL);
+        void(panel, sel("updateController\0"));
+        if panel.is_null() || send(panel, sel("currentController\0")).is_null() {
+            put(panel, sel("orderOut:\0"), NIL);
+            FILES.lock().unwrap().clear();
+            return false;
+        }
+        void(panel, sel("reloadData\0"));
+        number(panel, sel("setCurrentPreviewItemIndex:\0"), index as isize);
+        true
+    }
+}
+pub fn is_visible() -> bool {
+    !active().is_null()
+}
+pub fn current_index() -> Option<usize> {
+    let panel = active();
+    if panel.is_null() {
+        return None;
+    }
+    let index = unsafe { get_int(panel, sel("currentPreviewItemIndex\0")) } as usize;
+    if index < FILES.lock().unwrap().len() {
+        Some(index)
+    } else {
+        None
+    }
+}
+pub fn close() {
+    if unsafe { pthread_main_np() } == 0 || FILES.lock().unwrap().is_empty() {
+        return;
+    }
+    unsafe {
+        let panel = shared();
+        put(panel, sel("orderOut:\0"), NIL);
+        FILES.lock().unwrap().clear();
+        void(panel, sel("updateController\0"));
+    }
+}
+/// Return true for either a successful open or a dismissal.
+pub fn toggle(paths: &[String], index: usize) -> bool {
+    if is_visible() {
+        close();
+        true
+    } else {
+        show(paths, index)
+    }
+}
+
+// Quick Look is a separate key window. Consume only its navigation keys,
+// leaving system shortcuts and keys in other windows alone.
+pub(crate) fn handle_key(event: Id, window: Id) -> bool {
+    unsafe {
+        if get_int(event, sel("type\0")) != 10 || get_int(event, sel("modifierFlags\0")) & 0x1e0000 != 0 {
+            return false;
+        }
+        let panel = active();
+        if panel.is_null() {
+            return false;
+        }
+        let target = send(event, sel("window\0"));
+        if target != panel && target != window {
+            return false;
+        }
+        let code = key_code(event, sel("keyCode\0"));
+        if code == 49 || code == 53 {
+            if !get_flag(event, sel("isARepeat\0")) {
+                close();
+            }
+            return true;
+        }
+        let n = FILES.lock().unwrap().len();
+        if n > 1 && matches!(code, 123..=126) {
+            if let Some(i) = current_index() {
+                let next = if code == 123 || code == 126 {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(n - 1)
+                };
+                number(panel, sel("setCurrentPreviewItemIndex:\0"), next as isize);
+                return true;
+            }
+        }
+    }
+    false
+}

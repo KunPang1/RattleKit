@@ -1,8 +1,9 @@
 // AppKit registration and event pump adapted from battle/examples/window.rt
 // Copyright 2026 midagedev, MIT. See NOTICE-battle.txt.
 use crate::canvas::{Canvas, fit, render};
+use crate::desktop::{self, Host, Input, Panel};
 use crate::objc::*;
-use crate::pt;
+use crate::{pt, quicklook};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -35,6 +36,24 @@ pub enum Event {
 pub trait App {
     fn event(&mut self, event: Event);
     fn draw(&self, c: &mut Canvas);
+    fn desktop(&mut self, _input: Input) {}
+    fn appearance(&self) -> desktop::Appearance {
+        desktop::Appearance::System
+    }
+    fn status_menu(&self) -> Vec<desktop::MenuItem> {
+        Vec::new()
+    }
+    fn menu_action(&mut self, _id: isize) {}
+    /// Called when Quick Look navigates to an item in the supplied list.
+    fn preview_changed(&mut self, _index: usize) {}
+    /// A second click follows the normal mouse events.
+    fn double_click(&mut self, _at: Point) {}
+    fn edge_enabled(&self) -> bool {
+        true
+    }
+    fn accepts_files(&self) -> bool {
+        false
+    }
     fn finished(&self) -> bool {
         false
     }
@@ -45,11 +64,17 @@ pub trait App {
 
 // No user data crosses the ObjC ABI. Never hold a mutex over an AppKit call:
 // a method may synchronously dispatch a second event.
-static QUEUE: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+static DOWN: Mutex<Option<Point>> = Mutex::new(None);
+static HANDLE: Mutex<Option<Rect>> = Mutex::new(None);
+enum Queued {
+    Event(Event),
+    DoubleClick(Point),
+}
+static QUEUE: Mutex<Vec<Queued>> = Mutex::new(Vec::new());
 static FRAME: Mutex<Option<Canvas>> = Mutex::new(None);
 static LOGICAL: Mutex<(f64, f64)> = Mutex::new((1.0, 1.0));
 fn post(e: Event) {
-    QUEUE.lock().unwrap().push(e);
+    QUEUE.lock().unwrap().push(Queued::Event(e));
 }
 extern "C" fn yes(_: Id, _: Sel) -> bool {
     true
@@ -92,10 +117,45 @@ extern "C" fn mouse(view: Id, action: Sel, e: Id) {
             (at.y - (b.size.h - h * k) * 0.5) / k,
         );
         if action == sel("mouseDown:\0") {
+            let handle = *HANDLE.lock().unwrap();
+            if handle.map(|r| r.contains(p)).unwrap_or(false) {
+                *DOWN.lock().unwrap() = None;
+                put(
+                    send(view, sel("window\0")),
+                    sel("performWindowDragWithEvent:\0"),
+                    e,
+                );
+                return;
+            }
+            *DOWN.lock().unwrap() = Some(p);
             post(Event::Down(p));
         } else if action == sel("mouseUp:\0") {
+            let start = DOWN.lock().unwrap().take();
             post(Event::Up(p));
+            if start.is_some() && get_int(e, sel("clickCount\0")) == 2 {
+                QUEUE.lock().unwrap().push(Queued::DoubleClick(p));
+            }
         } else if action == sel("mouseDragged:\0") {
+            let start = *DOWN.lock().unwrap();
+            if let Some(d) = start {
+                if (d.x - p.x) * (d.x - p.x) + (d.y - p.y) * (d.y - p.y) >= 16.0 {
+                    *DOWN.lock().unwrap() = None;
+                    let paths = {
+                        let f = FRAME.lock().unwrap();
+                        f.as_ref().and_then(|canvas| {
+                            canvas
+                                .sources
+                                .iter()
+                                .find(|s| s.0.contains(d))
+                                .map(|s| s.1.clone())
+                        })
+                    };
+                    if let Some(paths) = paths {
+                        desktop::drag(view, e, at, &paths);
+                        return;
+                    }
+                }
+            }
             post(Event::Drag(p));
         } else {
             post(Event::Move(p));
@@ -122,7 +182,7 @@ fn register_view() -> Id {
         for name in ["mouseDown:\0", "mouseUp:\0", "mouseDragged:\0", "mouseMoved:\0"] {
             ok &= add_one(cls, sel(name), mouse, "v@:@\0".as_ptr());
         }
-        if !ok {
+        if !ok || !desktop::register(cls) || !quicklook::register(cls) {
             return NIL;
         }
         objc_registerClassPair(cls);
@@ -145,7 +205,23 @@ fn menu(app: Id, title: &str) {
         );
         put(item, sel("setSubmenu:\0"), sub);
         put(bar, sel("addItem:\0"), item);
+        // Native field editors and open panels resolve key equivalents via the menu.
+        let edit_item = send(class("NSMenuItem\0"), sel("new\0"));
+        let edit = send(class("NSMenu\0"), sel("new\0"));
+        put(edit, sel("setTitle:\0"), string("Edit"));
+        for (title, action, key) in [
+            ("Cut", "cut:\0", "x"),
+            ("Copy", "copy:\0", "c"),
+            ("Paste", "paste:\0", "v"),
+            ("Select All", "selectAll:\0", "a"),
+        ] {
+            add_item(edit, insert, string(title), sel(action), string(key));
+        }
+        put(edit_item, sel("setSubmenu:\0"), edit);
+        put(bar, sel("addItem:\0"), edit_item);
         put(app, sel("setMainMenu:\0"), bar);
+        void(edit, sel("release\0"));
+        void(edit_item, sel("release\0"));
         for obj in [sub, item, bar] {
             void(obj, sel("release\0"));
         }
@@ -154,14 +230,17 @@ fn menu(app: Id, title: &str) {
 
 /// Run once on the main thread. Returns a process status.
 pub fn run<A: App>(config: Window, state: &mut A) -> u8 {
-    drive(config, state, None)
+    drive(config, state, None, None)
 }
 
 /// Render the first frame of a window into a PNG and return. Needs a Mac login session.
 pub fn snapshot<A: App>(config: Window, state: &mut A, path: &str) -> u8 {
-    drive(config, state, Some(path))
+    drive(config, state, Some(path), None)
 }
-fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
+pub fn run_panel<A: App>(config: Window, panel: Panel, state: &mut A) -> u8 {
+    drive(config, state, None, Some(panel))
+}
+fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>, panel: Option<Panel>) -> u8 {
     let w = config.width;
     let h = config.height;
     if !(w >= 1.0 && h >= 1.0 && w <= 16384.0 && h <= 16384.0) {
@@ -179,7 +258,7 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
         policy(
             app,
             sel("setActivationPolicy:\0"),
-            if output.is_some() { 1 } else { 0 },
+            if output.is_some() || panel.is_some() { 1 } else { 0 },
         );
         menu(app, &config.title);
         void(app, sel("finishLaunching\0"));
@@ -193,9 +272,29 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
         let k = fit(rect(0.0, 0.0, available.size.w, available.size.h - 48.0), w, h);
         let scale = if k < 1.0 && k > 0.0 { k } else { 1.0 };
         let frame = rect(0.0, 0.0, w * scale, h * scale);
-        let style = if config.resizable { 15 } else { 7 };
+        let window_class = if panel.is_some() {
+            let cls = subclass("NSPanel\0", "RKFloatingPanel_01\0");
+            if cls.is_null()
+                || !add_flag(cls, sel("canBecomeKeyWindow\0"), yes, "B@:\0".as_ptr())
+                || !add_flag(cls, sel("canBecomeMainWindow\0"), yes, "B@:\0".as_ptr())
+            {
+                objc_autoreleasePoolPop(pool);
+                return 3;
+            }
+            objc_registerClassPair(cls);
+            cls
+        } else {
+            class("NSWindow\0")
+        };
+        let style = if panel.is_some() {
+            0
+        } else if config.resizable {
+            15
+        } else {
+            7
+        };
         let window = new_window(
-            send(class("NSWindow\0"), sel("alloc\0")),
+            send(window_class, sel("alloc\0")),
             sel("initWithContentRect:styleMask:backing:defer:\0"),
             frame,
             style,
@@ -210,7 +309,12 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
         flag(window, sel("setReleasedWhenClosed:\0"), false);
         flag(window, sel("setAcceptsMouseMovedEvents:\0"), true);
         put(window, sel("setTitle:\0"), string(&config.title));
-        put(window, sel("setContentView:\0"), view);
+        if panel.is_none() {
+            put(window, sel("setContentView:\0"), view);
+        }
+        if state.accepts_files() {
+            desktop::accept(view);
+        }
         size(window, sel("setContentAspectRatio:\0"), Size { w, h });
         size(
             window,
@@ -221,12 +325,20 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
             },
         );
         void(window, sel("center\0"));
+        let mut appearance = state.appearance();
+        desktop::apply_appearance(app, appearance);
+        let mut host = panel.as_ref().map(|opt| {
+            put(app, sel("setDelegate:\0"), view);
+            *HANDLE.lock().unwrap() = opt.handle;
+            Host::new(opt, window, view, &config.title, frame, available)
+        });
         get_flag_id(window, sel("makeFirstResponder:\0"), view);
         if let Some(path) = output {
             let bounds = get_rect(view, sel("bounds\0"));
             state.event(Event::Resize(bounds.size));
             state.event(Event::Tick(0.0));
             let mut canvas = Canvas::new(w, h);
+            canvas.dark = desktop::dark(view);
             state.draw(&mut canvas);
             *FRAME.lock().unwrap() = Some(canvas);
             let image = send_rect(view, sel("bitmapImageRepForCachingDisplayInRect:\0"), bounds);
@@ -246,11 +358,18 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
         let clock = Instant::now();
         let mut next = 0.0;
         let mut prev = Size { w: 0.0, h: 0.0 };
+        let mut dark = desktop::dark(view);
         let mut dirty = true;
+        let mut last_preview = None;
         while !state.finished()
-            && (get_flag(window, sel("isVisible\0")) || get_flag(window, sel("isMiniaturized\0")))
+            && (panel.is_some()
+                || get_flag(window, sel("isVisible\0"))
+                || get_flag(window, sel("isMiniaturized\0")))
         {
             let temp = objc_autoreleasePoolPush();
+            if let (Some(h), Some(opt)) = (host.as_mut(), panel.as_ref()) {
+                h.update(app, window, opt, state.edge_enabled());
+            }
             let actual = get_rect(view, sel("bounds\0")).size;
             if actual != prev {
                 prev = actual;
@@ -258,17 +377,57 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
                 dirty = true;
             }
             let events = std::mem::take(&mut *QUEUE.lock().unwrap());
-            if !events.is_empty() {
+            let preview = quicklook::current_index();
+            if preview != last_preview {
+                if let Some(index) = preview {
+                    state.preview_changed(index);
+                } else if get_flag(window, sel("isVisible\0")) && get_flag(app, sel("isActive\0")) {
+                    // An accessory panel may not automatically regain key status.
+                    quicklook::close();
+                    void(window, sel("makeKeyWindow\0"));
+                    get_flag_id(window, sel("makeFirstResponder:\0"), view);
+                }
+                last_preview = preview;
+                dirty = true;
+            }
+            let inputs = desktop::take();
+            let commands = desktop::commands();
+            let current_dark = desktop::dark(view);
+            if !commands.is_empty() || dark != current_dark {
+                dirty = true;
+            }
+            if !events.is_empty() || !inputs.is_empty() {
                 dirty = true;
             }
             let now = clock.elapsed().as_nanos() as f64 / 1000000000.0;
             let shown = get_int(window, sel("occlusionState\0")) & 2 != 0;
-            if dirty || (shown && state.frame_rate() > 0 && now >= next) {
+            if dirty || ((shown || panel.is_some()) && state.frame_rate() > 0 && now >= next) {
                 state.event(Event::Tick(now));
+                for id in commands {
+                    state.menu_action(id);
+                }
+                for input in inputs {
+                    state.desktop(input);
+                }
                 for event in events {
-                    state.event(event);
+                    match event {
+                        Queued::Event(e) => state.event(e),
+                        Queued::DoubleClick(p) => state.double_click(p),
+                    }
                 }
                 let mut canvas = Canvas::new(w, h);
+                if appearance != state.appearance() {
+                    appearance = state.appearance();
+                    desktop::apply_appearance(app, appearance);
+                    dark = desktop::dark(view);
+                } else {
+                    dark = current_dark;
+                }
+                if let Some(hst) = host.as_mut() {
+                    hst.sync_menu(view, state.status_menu(), Size { w, h });
+                }
+                canvas.dark = dark;
+                canvas.transparent = panel.is_some();
                 state.draw(&mut canvas);
                 *FRAME.lock().unwrap() = Some(canvas);
                 flag(view, sel("setNeedsDisplay:\0"), true);
@@ -276,10 +435,15 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
                 next = now + 1.0 / state.frame_rate().clamp(1, 240) as f64;
                 dirty = false;
             }
-            let wait = if shown && state.frame_rate() > 0 {
+            let wait = if (shown || panel.is_some()) && state.frame_rate() > 0 {
                 next - clock.elapsed().as_nanos() as f64 / 1000000000.0
             } else {
                 0.15
+            };
+            let wait = if panel.is_some() && wait > 0.08 {
+                0.08
+            } else {
+                wait
             };
             let until = send_real(
                 class("NSDate\0"),
@@ -295,10 +459,29 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>) -> u8 {
                 true,
             );
             if !e.is_null() {
-                put(app, sel("sendEvent:\0"), e);
+                let shortcut = quicklook::handle_key(e, window)
+                    || match (host.as_ref(), panel.as_ref()) {
+                        (Some(h), Some(opt)) => h.handle_key(opt, e),
+                        _ => false,
+                    };
+                if !shortcut
+                    && panel.is_some()
+                    && get_int(e, sel("type\0")) == 10
+                    && get_int(e, sel("modifierFlags\0")) & 1048576 != 0
+                    && send(e, sel("window\0")) == window
+                {
+                    desktop::post(Input::Command(key_code(e, sel("keyCode\0"))));
+                } else if !shortcut {
+                    put(app, sel("sendEvent:\0"), e);
+                }
             }
             void(app, sel("updateWindows\0"));
             objc_autoreleasePoolPop(temp);
+        }
+        quicklook::close();
+        if let Some(h) = host {
+            put(app, sel("setDelegate:\0"), NIL);
+            h.close();
         }
         put(window, sel("orderOut:\0"), NIL);
         void(view, sel("release\0"));
