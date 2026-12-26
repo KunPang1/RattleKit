@@ -20,6 +20,11 @@ for mode in store testflight; do
   fi
   grep -q 'RK_APP_IDENTITY' build/rejection.log
 done
+if RK_DEVELOPMENT_IDENTITY=missing bin/package build/test-package.json development >build/rejection.log 2>&1; then
+  echo "Development packaging accepted a missing certificate"
+  exit 1
+fi
+grep -q 'RK_DEVELOPMENT_IDENTITY' build/rejection.log
 bin/package build/test-package.json local
 fixture=$(mktemp /private/tmp/rattlekit.XXXXXX)
 trap 'rm -f "$fixture"' EXIT

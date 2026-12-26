@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CAPABILITIES = {"user-selected.read-only", "user-selected.read-write",
                 "downloads.read-only", "downloads.read-write"}
+DEV_CERTS = ("Apple Development:", "Mac Developer:")
 APP_CERTS = ("Apple Distribution:", "3rd Party Mac Developer Application:")
 INSTALLER_CERTS = ("Mac Installer Distribution:", "3rd Party Mac Developer Installer:")
 
@@ -30,16 +31,21 @@ def run(*args):
 
 
 def identity(key, prefixes, policy):
-    require(key, "Set both RK_APP_IDENTITY and RK_INSTALLER_IDENTITY for distribution.")
+    if prefixes != DEV_CERTS:
+        require(key, "Set both RK_APP_IDENTITY and RK_INSTALLER_IDENTITY for distribution.")
     lines = run("security", "find-identity", "-v", "-p", policy).decode()
     found = [(sha, label) for sha, label in re.findall(r'([0-9A-F]{40}) "(.+?)"', lines)
-             if label.startswith(prefixes) and key in (sha, label)]
-    require(len(found) == 1, "Expected one valid identity for " + prefixes[0])
+             if label.startswith(prefixes) and (not key or key in (sha, label))]
+    hint = " Set RK_DEVELOPMENT_IDENTITY to a valid certificate name or SHA-1." if prefixes == DEV_CERTS else ""
+    require(len(found) == 1, "Expected one valid identity for " + prefixes[0] + hint)
     return found[0]
 
 
 def signing(mode, bundle, contents):
     grants = {}
+    if mode == "development":
+        cert, _ = identity(os.getenv("RK_DEVELOPMENT_IDENTITY"), DEV_CERTS, "codesigning")
+        return cert, None, grants
     if mode in ("local", "archive"):
         return "-", None, grants
     cert, label = identity(os.getenv("RK_APP_IDENTITY"), APP_CERTS, "codesigning")
@@ -95,7 +101,7 @@ def package(config, mode):
     require(not set(cfg).difference(keys), "Unknown package configuration field.")
     name = cfg["name"]
     require(re.fullmatch(r"[A-Za-z0-9][\w -]*", name), "Invalid application name.")
-    bundle = cfg["bundle_id"] + (".sandbox" if mode == "local" else "")
+    bundle = cfg["bundle_id"] + {"local": ".sandbox", "development": ".development"}.get(mode, "")
     require(re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", bundle), "Invalid bundle ID.")
     require(re.fullmatch(r"\d+(\.\d+){0,2}", cfg["version"])
             and re.fullmatch(r"[1-9]\d*", cfg["build"]), "Invalid version or build number.")
@@ -108,11 +114,12 @@ def package(config, mode):
             "Open Rattle arm64-macos requires macOS 15 or later.")
     exe = base / cfg["executable"]
     require(exe.is_file() and os.access(exe, os.X_OK), "Missing executable.")
+    display_name = name + " Dev" if mode == "development" else name
     output = base / "build" / mode
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         work = Path(tmp)
-        app = work / (name + ".app")
+        app = work / (display_name + ".app")
         contents = app / "Contents"
         resources = contents / "Resources"
         resources.mkdir(parents=True)
@@ -136,7 +143,7 @@ def package(config, mode):
                 run("plutil", "-lint", source)
             shutil.copyfile(source, resources / source.name)
         info = dict(CFBundlePackageType="APPL", CFBundleExecutable=name,
-                    CFBundleName=name, CFBundleDisplayName=name, CFBundleIdentifier=bundle,
+                    CFBundleName=display_name, CFBundleDisplayName=display_name, CFBundleIdentifier=bundle,
                     CFBundleShortVersionString=cfg["version"], CFBundleVersion=cfg["build"],
                     CFBundleIconFile="AppIcon.icns", CFBundleDevelopmentRegion="en",
                     CFBundleLocalizations=cfg.get("languages", ["en"]),
@@ -153,7 +160,7 @@ def package(config, mode):
         options = [] if mode == "local" else ["--options", "runtime"]
         run("codesign", "--force", "--sign", cert, *options,
             "--entitlements", entfile, app)
-        run("codesign", "--verify", "--strict", app)
+        run("codesign", "--verify", "--deep", "--strict", app)
         actual = plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", app))
         require(actual == ent, "Signed entitlements differ from the requested policy.")
         pkg = work / f"{name}-{mode}.pkg"
@@ -176,7 +183,7 @@ def package(config, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
-    parser.add_argument("mode", choices=("local", "store", "testflight", "archive"), nargs="?", default="local")
+    parser.add_argument("mode", choices=("local", "development", "store", "testflight", "archive"), nargs="?", default="local")
     args = parser.parse_args()
     try:
         package(args.config, args.mode)

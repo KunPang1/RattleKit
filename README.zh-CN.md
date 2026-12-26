@@ -75,6 +75,7 @@ open build/Hello.app
 
 [打包工具](bin/package)开启 App Sandbox 并检查签名和实际权限。发行构建同时开启强化运行时。本地临时签名缺少用于动态库验证的团队标识，因此本地测试包不开启强化运行时。按需声明 `user-selected` 或 `downloads` 的 `.read-only` 或 `.read-write` 权限。无需外部文件时用空数组。可选的 `agent` 控制菜单栏应用模式，`languages` 设置本地化，`resources` 将文件平铺到应用资源目录，可包含应用自己的隐私清单。
 
+- `development` 使用 Apple 开发证书签名应用和内嵌库，启用强化运行时，标识追加 `.development`。打开 `build/development/Hello Dev.app`，单独为该版本授权。后续构建应保持签名身份一致。有多张开发证书时，设置 `RK_DEVELOPMENT_IDENTITY` 指定证书名称或 SHA-1。无法唯一确定证书时会停止打包。测试安装包不签名。
 - `local` 在标识后追加 `.sandbox`，生成本机临时签名的应用和未签名的测试安装包。直接打开 `build/local/Hello.app` 即可测试。
 - `store` 和 `testflight` 使用正式标识。设置 `RK_APP_IDENTITY` 和 `RK_INSTALLER_IDENTITY` 为钥匙串中同一团队的发行证书全名。将 `RK_PROFILE` 指向匹配的 Mac App Store 描述文件。[TestFlight 需要描述文件](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。仅使用此工具提供的非受限权限时，商店模式可以省略描述文件。
 - 发行模式缺少凭据会报错。产物位于 `build/store` 或 `build/testflight`，没有自动上传步骤。请在项目之外保管签名资料，上传前在 Apple 工具中验证安装包。
