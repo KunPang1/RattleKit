@@ -11,6 +11,7 @@ if [[ ${RK_CAPTURE_TEST:-0} == 1 ]]; then
 else
   build/markup "$PWD/build/probe.png" "$out/edited.png"
 fi
+tests/ocr.sh "$PWD/build/probe.png"
 bin/build tests/tools.rt build/tools
 cat >build/tools.json <<'JSON'
 {

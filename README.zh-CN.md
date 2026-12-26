@@ -168,6 +168,25 @@ build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
 
 异步任务运行期间让 `frame_rate()` 返回正数，在 `Event::Tick` 中循环调用 `tools::poll()`，直到返回 `None`。消费 `Completion` 枚举中的结果、取消和错误。参见[示例](tests/tools.rt)。`bin/test` 使用测试图和独立剪贴板，不截取桌面。设置 `RK_CAPTURE_TEST=1` 可以用 ScreenCaptureKit 仅截取测试进程自己的贴图窗口。真实桌面授权、显示器选择和取色需在图形会话中另测。
 
+### 本机文字识别
+
+启动时调用 `tools::prewarm_ocr()`，用户选择图片后调用 `tools::recognize_with`。两者均异步执行。
+
+```rust
+use rattlekit::tools;
+tools::prewarm_ocr();
+tools::recognize_with(path, tools::OcrOptions {
+    trim_margins: true,
+    cache: true,
+});
+```
+
+- 每个进程只用合成的中英文样本预热一次，不产生完成事件。预热期间提交的识别请求会在同一串行队列中等待。用 `tools::ocr_stage()` 查询当前阶段，包括空闲、预热、读取、检查边缘、识别和重试。通过 `tools::poll()` 收取 `Completion::Recognized(text)` 或 `RecognitionFailed`，命中缓存时也一样。
+- 自动裁剪适用于 100 万至 1200 万像素的正向单帧图片。仅当去除纯色边缘并保留余量后能减少至少 35% 的面积时才会裁剪。裁剪后无结果或失败时自动尝试原图。对文字排版敏感时可调用原有的 `tools::recognize(path)`，始终使用原图且不缓存。
+- 内存缓存按文件内容和裁剪选项区分结果，淘汰目标为 24 条、1 MiB。删除敏感历史时调用 `tools::clear_ocr_cache()`。尚未完成的任务仍会返回结果，但不会写入新缓存。
+
+运行 `tests/ocr.sh` 测量预热、原图、裁剪和重复识别耗时。可追加图片路径，脚本会逐字比较优化前后的结果。
+
 ## 范围与致谢
 
 每个进程有一个主画布，可同时显示多张贴图、截图选区和一个标注编辑器。自绘按钮尚无独立的辅助功能节点，暂不支持通用多文档窗口和 Metal 渲染。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。GUI 构建未经过形式化证明。

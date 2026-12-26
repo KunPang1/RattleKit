@@ -8,6 +8,10 @@ unsafe extern "C" {
     fn rk_sample_color();
     fn rk_toast(message: Id);
     fn rk_recognize(path: Id);
+    fn rk_recognize_with(path: Id, trim_margins: bool, cache: bool);
+    fn rk_prewarm_ocr();
+    fn rk_ocr_stage() -> isize;
+    fn rk_clear_ocr_cache();
     fn rk_annotate(input: Id, output: Id, zh: bool) -> bool;
     fn rk_pin(value: Id, text: bool, zh: bool) -> isize;
     fn rk_pins(action: isize, id: isize, value: f64) -> isize;
@@ -77,6 +81,44 @@ pub fn toast(message: &str) {
 pub fn sample_color() {
     unsafe { rk_sample_color() }
 }
+/// Prepare Vision once in the background using synthetic bilingual text.
+/// This call never posts a Completion or accesses the system clipboard.
+pub fn prewarm_ocr() {
+    unsafe { rk_prewarm_ocr() }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum OcrStage {
+    Idle,
+    Warming,
+    Reading,
+    Trimming,
+    Recognizing,
+    Retrying,
+}
+/// Current phase on the shared worker. Only poll() reports completion.
+pub fn ocr_stage() -> OcrStage {
+    match unsafe { rk_ocr_stage() } {
+        1 => OcrStage::Warming,
+        2 => OcrStage::Reading,
+        3 => OcrStage::Trimming,
+        4 => OcrStage::Recognizing,
+        5 => OcrStage::Retrying,
+        _ => OcrStage::Idle,
+    }
+}
+pub fn clear_ocr_cache() {
+    unsafe { rk_clear_ocr_cache() }
+}
+#[derive(Clone, Copy)]
+pub struct OcrOptions {
+    pub trim_margins: bool,
+    pub cache: bool,
+}
+/// Optional margin trimming and memory-only caching. Results arrive via poll().
+pub fn recognize_with(path: &str, options: OcrOptions) {
+    unsafe { rk_recognize_with(string(path), options.trim_margins, options.cache) }
+}
+/// Full-frame OCR without caching.
 pub fn recognize(path: &str) {
     unsafe { rk_recognize(string(path)) }
 }

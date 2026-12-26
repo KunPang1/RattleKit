@@ -5,6 +5,7 @@ use rattlekit::{App, Canvas, Event, Window, desktop, run_panel, tools};
 struct Check {
     started: bool,
     done: bool,
+    first: Option<String>,
     path: String,
 }
 impl App for Check {
@@ -22,7 +23,14 @@ impl App for Check {
             tools::restore_pins(0);
             tools::close_pins(b);
             assert_eq!(tools::pin_count(), 1);
-            tools::recognize(&self.path);
+            tools::prewarm_ocr();
+            tools::recognize_with(
+                &self.path,
+                tools::OcrOptions {
+                    trim_margins: true,
+                    cache: true,
+                },
+            );
         }
         if t > 0.35 && tools::pin_count() > 0 {
             tools::close_pins(0);
@@ -31,12 +39,19 @@ impl App for Check {
             if let tools::Completion::Recognized(text) = event {
                 println!("Vision text: {}", text);
                 assert!(text.to_lowercase().contains("demo") || text.to_lowercase().contains("rattle"));
-                self.done = true;
+                if let Some(first) = &self.first {
+                    assert_eq!(&text, first);
+                    tools::clear_ocr_cache();
+                    self.done = true;
+                } else {
+                    self.first = Some(text);
+                    tools::recognize(&self.path);
+                }
             } else {
                 panic!("Unexpected native event");
             }
         }
-        assert!(t < 50.0);
+        assert!(t < 120.0);
     }
     fn draw(&self, _: &mut Canvas) {}
     fn finished(&self) -> bool {
@@ -61,6 +76,7 @@ fn main() -> u8 {
     let mut state = Check {
         started: false,
         done: false,
+        first: None,
         path,
     };
     let status = run_panel(

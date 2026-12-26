@@ -166,6 +166,25 @@ Capture overlays accept selection and Escape without activating the host app. Ch
 
 While waiting for work, return a positive `frame_rate()` and drain `tools::poll()` on `Event::Tick`. Match `Completion` for results, cancellation and errors. See the [example](tests/tools.rt). `bin/test` uses synthetic images and private pasteboards. Set `RK_CAPTURE_TEST=1` to include a ScreenCaptureKit round trip targeting only the test process’s pin window. Test desktop authorization, monitor selection and color picking separately.
 
+### On-device OCR
+
+Call `tools::prewarm_ocr()` at startup and `tools::recognize_with` when the user picks an image. Both return without waiting for Vision.
+
+```rust
+use rattlekit::tools;
+tools::prewarm_ocr();
+tools::recognize_with(path, tools::OcrOptions {
+    trim_margins: true,
+    cache: true,
+});
+```
+
+- Warm-up runs once with synthetic English and Chinese text. It produces no completion. A request made during preparation waits on the same serial worker. Read `tools::ocr_stage()` for the active phase (`Idle`, `Warming`, `Reading`, `Trimming`, `Recognizing` or `Retrying`). Use `tools::poll()` for `Completion::Recognized(text)` or `RecognitionFailed`, including cache hits.
+- Trimming checks single upright images from 1 to 12 megapixels for uniform outer margins. It keeps padding and requires at least 35% area savings. Empty or failed cropped recognition retries the full image. For layout-sensitive text, `tools::recognize(path)` always uses the full image without caching.
+- The optional memory cache stores recognized text by file content and trimming mode. Its eviction targets are 24 entries and 1 MiB. Call `tools::clear_ocr_cache()` when discarding sensitive history. This also isolates writes from outstanding requests, which still deliver their results.
+
+Run `tests/ocr.sh` to test the worker and measure warm-up, full-frame, cropped and cached recognition. Additional image paths are optional. The test compares the returned text with full-frame recognition.
+
 ## Scope and credits
 
 There is one primary canvas per process. Native helper windows support multiple pins, selection overlays and one markup editor. Drawn buttons lack individual accessibility nodes. General multi-document windows and Metal rendering are outside the current scope.

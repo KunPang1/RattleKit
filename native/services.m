@@ -1,6 +1,4 @@
 #import "services.h"
-#import <Vision/Vision.h>
-#import <CoreML/CoreML.h>
 #import <ImageIO/ImageIO.h>
 
 NSString *rk_application_support(NSString *component) {
@@ -101,45 +99,6 @@ BOOL RKWriteImage(CGImageRef image, NSString *path) {
     BOOL ok = CGImageDestinationFinalize(dest);
     CFRelease(dest);
     return ok && [png writeToFile:path options:NSDataWritingWithoutOverwriting error:nil];
-}
-void rk_recognize(NSString *path) {
-    // Keep a stable input even when the user pages away from a cached preview.
-    NSData *image = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
-    if (!image.length) {
-        RKPost(@"visionError", nil);
-        return;
-    }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      @autoreleasepool {
-          VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
-          request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-          request.recognitionLanguages = @[ @"zh-Hans", @"en-US" ];
-          request.usesLanguageCorrection = YES;
-          // Avoid a large Neural Engine compilation delay on a first scan.
-          NSDictionary *devices = [request supportedComputeStageDevicesAndReturnError:nil];
-          for (VNComputeStage stage in devices) {
-              for (id device in devices[stage]) {
-                  if ([device isKindOfClass:MLCPUComputeDevice.class]) {
-                      [request setComputeDevice:device forComputeStage:stage];
-                      break;
-                  }
-              }
-          }
-          VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:image options:@{}];
-          NSError *error = nil;
-          BOOL ok = [handler performRequests:@[ request ] error:&error];
-          NSMutableArray *lines = [NSMutableArray array];
-          for (VNRecognizedTextObservation *observation in request.results) {
-              NSString *line = [observation topCandidates:1].firstObject.string;
-              if (line.length)
-                  [lines addObject:line];
-          }
-          NSString *text = [lines componentsJoinedByString:@"\n"];
-          dispatch_async(dispatch_get_main_queue(), ^{
-            RKPost(ok ? @"text" : @"visionError", text);
-          });
-      }
-    });
 }
 static NSColorSampler *sampler;
 void rk_sample_color(void) {
