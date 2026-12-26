@@ -153,6 +153,7 @@ build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
 
 | 接口 | 用法 |
 | --- | --- |
+| `tools::toast(message)` | 在鼠标所在屏幕上短暂显示提示，不抢焦点、不拦截点击。传入空字符串可提前关闭。 |
 | `tools::capture(kind, output, chinese)` | 用户点击后发起。可选 `Capture::Area`、`Window`、`Display`。传入尚不存在的 PNG 绝对路径。只有发起截图才请求屏幕授权。 |
 | `tools::annotate(input, output, chinese)` | 原生标注窗口，支持箭头、方框、画笔、文字、马赛克、裁剪、撤销与重做。写出新 PNG，保留原件。 |
 | `tools::pin_image`、`pin_text` | 返回独立窗口 ID，0 表示失败。可用 `opacity`、`click_through`、`restore_pins`、`close_pins` 操作窗口，管理操作的 ID 为 0 时作用于全部。 |
@@ -161,6 +162,8 @@ build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
 | `App::shortcuts()` | 对设置了 `hot_key` 的面板添加 Control–Option 组合键。返回虚拟键码与菜单命令 ID 对。 |
 | `Clipboard::revision()`、`changed(&mut revision, excluded)` | 仅在得到用户同意后开始轮询。先取当前计数，跳过已有内容。私密标记和以逗号分隔的来源排除规则可能漏检。 |
 | [`history::Store`](src/history.rt) | SQLite 存储。按数据流分别设置记录数和字节预算，支持收藏、过期、删除、按流清空。可用 `sandbox::application_support` 获取应用数据目录。 |
+
+截图选区支持鼠标操作和 Esc 取消，不主动激活宿主应用。如需在全局快捷键截图后保留当前应用的焦点，可在主线程调用 `desktop::is_active()`，据此决定是否调用 `desktop::show_panel()`。
 
 异步任务运行期间让 `frame_rate()` 返回正数，在 `Event::Tick` 中循环调用 `tools::poll()`，直到返回 `None`。消费 `Completion` 枚举中的结果、取消和错误。参见[示例](tests/tools.rt)。`bin/test` 使用测试图和独立剪贴板，不截取桌面。设置 `RK_CAPTURE_TEST=1` 可以用 ScreenCaptureKit 仅截取测试进程自己的贴图窗口。真实桌面授权、显示器选择和取色需在图形会话中另测。
 

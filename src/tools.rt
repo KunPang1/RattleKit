@@ -6,6 +6,7 @@ unsafe extern "C" {
     fn rk_screen_access() -> bool;
     fn rk_capture(kind: isize, output: Id, zh: bool) -> bool;
     fn rk_sample_color();
+    fn rk_toast(message: Id);
     fn rk_recognize(path: Id);
     fn rk_annotate(input: Id, output: Id, zh: bool) -> bool;
     fn rk_pin(value: Id, text: bool, zh: bool) -> isize;
@@ -68,6 +69,10 @@ pub fn screen_access() -> bool {
 }
 pub fn capture(kind: Capture, output: &str, chinese: bool) -> bool {
     output.starts_with('/') && unsafe { rk_capture(kind as isize, string(output), chinese) }
+}
+/// Show a short status message without taking focus. An empty message dismisses it.
+pub fn toast(message: &str) {
+    unsafe { rk_toast(string(message)) }
 }
 pub fn sample_color() {
     unsafe { rk_sample_color() }

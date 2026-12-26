@@ -37,6 +37,58 @@ NSString *rk_next_event(void) {
         [events removeObjectAtIndex:0];
     return value;
 }
+// One short-lived, click-through status message on the pointer's screen.
+static NSPanel *toast;
+void rk_toast(NSString *message) {
+    [toast orderOut:nil];
+    toast = nil;
+    if (!message.length)
+        return;
+    NSScreen *screen = NSScreen.mainScreen;
+    for (NSScreen *candidate in NSScreen.screens)
+        if (NSPointInRect(NSEvent.mouseLocation, candidate.frame))
+            screen = candidate;
+    if (!screen)
+        return;
+    NSRect area = screen.visibleFrame;
+    NSTextField *label = [NSTextField labelWithString:message];
+    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.alignment = NSTextAlignmentCenter;
+    [label sizeToFit];
+    CGFloat width = MIN(NSWidth(area) - 24, NSWidth(label.frame) + 36);
+    NSRect frame = NSMakeRect(round(NSMidX(area) - width / 2), NSMinY(area) + 42, width, 38);
+    NSPanel *panel = [[NSPanel alloc]
+        initWithContentRect:frame
+                  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hidesOnDeactivate = NO;
+    panel.ignoresMouseEvents = YES;
+    panel.level = NSStatusWindowLevel;
+    panel.collectionBehavior =
+        NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    NSVisualEffectView *background = [[NSVisualEffectView alloc] initWithFrame:panel.contentView.bounds];
+    background.material = NSVisualEffectMaterialHUDWindow;
+    background.state = NSVisualEffectStateActive;
+    background.wantsLayer = YES;
+    background.layer.cornerRadius = 19;
+    background.layer.masksToBounds = YES;
+    label.frame =
+        NSMakeRect(12, round((38 - NSHeight(label.frame)) / 2), width - 24, NSHeight(label.frame));
+    [background addSubview:label];
+    panel.contentView = background;
+    toast = panel;
+    [panel orderFrontRegardless];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      if (toast == panel) {
+          [panel orderOut:nil];
+          toast = nil;
+      }
+    });
+}
 BOOL RKWriteImage(CGImageRef image, NSString *path) {
     if (!image || !path.length)
         return NO;

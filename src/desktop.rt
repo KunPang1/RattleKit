@@ -649,6 +649,13 @@ impl Panel {
     }
 }
 static VISIBILITY: Mutex<i32> = Mutex::new(0);
+/// Query on the main thread before deciding whether to bring a panel forward.
+pub fn is_active() -> bool {
+    unsafe {
+        let app = send(class("NSApplication\0"), sel("sharedApplication\0"));
+        get_flag(app, sel("isActive\0"))
+    }
+}
 pub fn hide_panel() {
     *VISIBILITY.lock().unwrap() = -1;
 }

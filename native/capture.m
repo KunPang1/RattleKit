@@ -6,6 +6,13 @@
 @interface RKSelectionPanel : NSPanel
 @end
 @implementation RKSelectionPanel
+// Accept clicks and Escape without activating the app that owns the overlay.
+- (instancetype)initWithContentRect:(NSRect)frame {
+    return [super initWithContentRect:frame
+                            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                              backing:NSBackingStoreBuffered
+                                defer:NO];
+}
 - (BOOL)canBecomeKeyWindow {
     return YES;
 }
@@ -201,7 +208,6 @@ static void presentSelection(SCShareableContent *content, NSPoint pointer, NSStr
                              BOOL zh) {
     NSMutableArray *windows = [NSMutableArray array];
     NSArray *ordered = mode == 1 ? frontToBack(content) : nil;
-    [NSApp activate];
     for (NSScreen *screen in NSScreen.screens) {
         CGDirectDisplayID number = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
         for (SCDisplay *display in content.displays) {
@@ -214,11 +220,7 @@ static void presentSelection(SCShareableContent *content, NSPoint pointer, NSStr
                 }
                 continue;
             }
-            RKSelectionPanel *panel =
-                [[RKSelectionPanel alloc] initWithContentRect:screen.frame
-                                                    styleMask:NSWindowStyleMaskBorderless
-                                                      backing:NSBackingStoreBuffered
-                                                        defer:NO];
+            RKSelectionPanel *panel = [[RKSelectionPanel alloc] initWithContentRect:screen.frame];
             panel.level = NSStatusWindowLevel + 1;
             panel.opaque = NO;
             panel.backgroundColor = NSColor.clearColor;

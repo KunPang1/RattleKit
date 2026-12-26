@@ -151,6 +151,7 @@ The [Rattle API](src/tools.rt) wraps [Objective-C framework calls and native vie
 
 | API | Usage |
 | --- | --- |
+| `tools::toast(message)` | Briefly show a click-through message on the pointer’s screen without taking focus. An empty message dismisses it. |
 | `tools::capture(kind, output, chinese)` | Start from a user action. Choose `Capture::Area`, `Window` or `Display`. Pass a fresh absolute PNG path. Only starting capture requests screen access. |
 | `tools::annotate(input, output, chinese)` | Open the native markup window with arrow, rectangle, pen, text, mosaic, crop and undo/redo. Writes a separate PNG. |
 | `tools::pin_image`, `pin_text` | Return a window ID or zero on failure. Control pins with `opacity`, `click_through`, `restore_pins` and `close_pins`. For management calls, ID zero targets all pins. |
@@ -159,6 +160,8 @@ The [Rattle API](src/tools.rt) wraps [Objective-C framework calls and native vie
 | `App::shortcuts()` | For a panel with a `hot_key`, return extra Control–Option virtual key codes paired with menu command IDs. |
 | `Clipboard::revision()`, `changed(&mut revision, excluded)` | After opt-in, take a baseline before polling. Private markers and comma-separated source exclusions are best effort. |
 | [`history::Store`](src/history.rt) | SQLite streams with entry and byte budgets, favorites, expiration and deletion. Use `sandbox::application_support` for local storage. |
+
+Capture overlays accept selection and Escape without activating the host app. Check `desktop::is_active()` on the main thread before calling `desktop::show_panel()` if a global shortcut should leave focus in the user's app.
 
 While waiting for work, return a positive `frame_rate()` and drain `tools::poll()` on `Event::Tick`. Match `Completion` for results, cancellation and errors. See the [example](tests/tools.rt). `bin/test` uses synthetic images and private pasteboards. Set `RK_CAPTURE_TEST=1` to include a ScreenCaptureKit round trip targeting only the test process’s pin window. Test desktop authorization, monitor selection and color picking separately.
 

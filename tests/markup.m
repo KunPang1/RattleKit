@@ -3,6 +3,7 @@
 #import "../native/capture.m"
 #import "../native/pins.m"
 extern NSString *rk_next_event(void);
+extern void rk_toast(NSString *);
 extern NSString *rk_excluded_source(NSPasteboard *, NSString *);
 static RKMark *mark(RKTool tool) {
     RKMark *m = [RKMark new];
@@ -103,8 +104,33 @@ int main(int argc, const char **argv) {
                                            pressure:1];
         [v mouseDragged:move];
         NSCAssert(v.selection.size.width == 75 && v.selection.size.height == 85, @"area selection");
-        [v cancelOperation:nil];
+        RKSelectionPanel *selector = [[RKSelectionPanel alloc] initWithContentRect:v.frame];
+        selector.contentView = v;
+        NSCAssert((selector.styleMask & NSWindowStyleMaskNonactivatingPanel) && selector.canBecomeKeyWindow,
+                  @"selector must accept keys without activating the host app");
+        [selector sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                   location:NSZeroPoint
+                                              modifierFlags:0
+                                                  timestamp:0
+                                               windowNumber:selector.windowNumber
+                                                    context:nil
+                                                 characters:@"\e"
+                                charactersIgnoringModifiers:@"\e"
+                                                  isARepeat:NO
+                                                    keyCode:53]];
         NSCAssert([rk_next_event() hasPrefix:@"cancel\n"], @"capture cancellation");
+        NSWindow *key = NSApp.keyWindow;
+        rk_toast(@"Test");
+        NSPanel *hud = nil;
+        for (NSWindow *window in NSApp.windows) {
+            if (window.isVisible && window.ignoresMouseEvents && window.level == NSStatusWindowLevel &&
+                [window isKindOfClass:NSPanel.class])
+                hud = (NSPanel *)window;
+        }
+        NSCAssert(hud && NSApp.keyWindow == key && !hud.isKeyWindow, @"non-activating feedback");
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.6]];
+        NSCAssert(!hud.isVisible, @"feedback should disappear automatically");
+        puts("Non-activating feedback and automatic dismissal passed");
         puts("Markup tools, crop, undo/redo, window lifecycle, capture selection and exclusion markers "
              "passed");
     }
