@@ -5,6 +5,8 @@ cd "$root"
 mkdir -p build
 bin/build examples/hello/src/main.rt build/hello
 bin/app build/hello build/Hello.app local.rattlekit.hello
+bin/build tests/history.rt build/history
+build/history
 bin/build tests/check.rt build/probe
 bin/build tests/desktop.rt build/desktop
 cd build
@@ -40,3 +42,4 @@ if otool -L probe libRattleKit.dylib | grep -qi 'libswift'; then echo "Unexpecte
 echo "RattleKit smoke test passed"
 cd "$root"
 tests/package.sh
+tests/native.sh

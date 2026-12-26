@@ -61,7 +61,7 @@ fn accepted_types() -> Id {
     append(types, string("public.file-url"));
     types
 }
-/// Explicit paste only. No clipboard monitoring.
+/// A single pasteboard snapshot.
 pub enum Paste {
     Files(Vec<String>),
     Text(String),
@@ -703,9 +703,13 @@ extern "C" fn hot(_: Id, e: Id, _: Id) -> i32 {
     // kEventParamDirectObject, typeEventHotKeyID
     if unsafe { GetEventParameter(e, 0x2d2d2d2d, 0x686b6964, NIL, 8, NIL, &mut id) } == 0
         && id.class == 0x524b504c
-        && id.kind == 1
+        && id.kind > 0
     {
-        toggle_action(NIL, std::ptr::null(), NIL);
+        if id.kind == 1 {
+            toggle_action(NIL, std::ptr::null(), NIL);
+        } else {
+            COMMANDS.lock().unwrap().push((id.kind - 2) as isize);
+        }
         0
     } else {
         -9874
@@ -715,6 +719,7 @@ pub(crate) struct Host {
     item: Id,
     handler: Id,
     key: Id,
+    shortcuts: Vec<Id>,
     edge: bool,
     items: Vec<MenuItem>,
 }
@@ -791,6 +796,7 @@ impl Host {
                 item,
                 handler: NIL,
                 key: NIL,
+                shortcuts: Vec::new(),
                 edge: false,
                 items: Vec::new(),
             };
@@ -811,6 +817,26 @@ impl Host {
                 }
             }
             host
+        }
+    }
+    pub(crate) fn bind_shortcuts(&mut self, keys: &[(u16, u16)]) {
+        if self.handler.is_null() {
+            return;
+        }
+        for &(code, command) in keys {
+            let mut key = NIL;
+            let id = Pair {
+                class: 0x524b504c,
+                kind: 2 + command as u32,
+            };
+            if unsafe {
+                RegisterEventHotKey(code as u32, 0x1800, id, GetApplicationEventTarget(), 0, &mut key)
+            } == 0
+            {
+                self.shortcuts.push(key);
+            } else {
+                post(Input::ShortcutUnavailable);
+            }
         }
     }
     pub(crate) fn sync_menu(&mut self, view: Id, items: Vec<MenuItem>, logical: Size) {
@@ -904,6 +930,9 @@ impl Host {
     }
     pub(crate) fn close(&self) {
         unsafe {
+            for key in &self.shortcuts {
+                UnregisterEventHotKey(*key);
+            }
             if !self.key.is_null() {
                 UnregisterEventHotKey(self.key);
             }
@@ -952,5 +981,29 @@ pub fn message(title: &str, message: &str, button: &str) {
         number(send(alert, sel("window\0")), sel("setLevel:\0"), 8);
         get_int(alert, sel("runModal\0"));
         void(alert, sel("release\0"));
+    }
+}
+
+/// The change counter is safe to sample before the first explicit opt-in.
+/// Snapshot the counter when enabling history so old contents are skipped.
+impl Clipboard {
+    pub fn revision(&self) -> isize {
+        unsafe { get_int(self.pb, sel("changeCount\0")) }
+    }
+    /// Source detection is best effort. A source app may omit markers.
+    pub fn changed(&self, previous: &mut isize, excluded: &str) -> Option<Paste> {
+        unsafe extern "C" {
+            fn rk_excluded_source(board: Id, excluded: Id) -> Id;
+        }
+        let now = self.revision();
+        if *previous == now {
+            return None;
+        }
+        *previous = now;
+        if !unsafe { rk_excluded_source(self.pb, string(excluded)) }.is_null() {
+            return None;
+        }
+        let item = self.read();
+        if self.revision() != now { None } else { Some(item) }
     }
 }

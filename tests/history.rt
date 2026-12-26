@@ -1,0 +1,27 @@
+#![dialect(Rust)]
+use rattlekit::history::Store;
+fn main() {
+    let root = rattlekit::sandbox::temporary_folder().unwrap();
+    let path = format!("{}/archive.db", root);
+    {
+        let db = Store::open(&path).unwrap();
+        let id = db.append(0, 1, "It's fine", "中文".as_bytes(), 2, 100).unwrap();
+        assert!(db.favorite(id, true));
+        let second = db.append(0, 2, "test", &[0, 1, 2], 2, 100).unwrap();
+        assert!(db.append(0, 3, "a", &[1, 2], 2, 100).is_some());
+        assert!(db.read(second).is_none());
+        assert!(db.append(0, 3, "b", &[3], 1, 100).is_none());
+        assert!(db.append(1, 4, "other", &[1, 2], 2, 100).is_some());
+    }
+    let db = Store::open(&path).unwrap();
+    assert!(db.expire(0, 0));
+    let list = db.list(0);
+    assert!(list.len() == 1 && list[0].starred);
+    assert_eq!(db.read(list[0].id).unwrap(), "中文".as_bytes());
+    assert!(db.clear(0) && db.list(0).is_empty() && db.list(1).len() == 1);
+    drop(db);
+    std::fs::remove_dir_all(root).unwrap();
+    println!(
+        "SQLite: reopen, binary data, expiry, limits, rollback, favorites and stream isolation passed"
+    );
+}

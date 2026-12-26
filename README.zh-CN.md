@@ -2,9 +2,9 @@
 
 [English](README.md) | **简体中文**
 
-一个面向 Apple Silicon 的单窗口 Rattle 图形库。应用用 `use rattlekit::{App, Canvas, Event, Window, run};` 引用库。窗口和输入由 AppKit 提供，画布使用 CoreGraphics 与 AppKit 的文字绘制。无需 Swift、Rust 编译器、WebView 或 SDL。
+一个面向 Apple Silicon 的Rattle 原生图形库。应用用 `use rattlekit::{App, Canvas, Event, Window, run};` 引用库。窗口和输入由 AppKit 提供，画布使用 CoreGraphics 与 AppKit 的文字绘制。无需 Swift、Rust 编译器、WebView 或 SDL。
 
-[文件托盘 DropDock](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/DropDock/README.zh-CN.md) · [游戏示例《星际邮差》](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [最小交互示例](examples/hello/src/main.rt) · [MIT 许可](LICENSE)
+[文件托盘 Droply](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/Droply/README.zh-CN.md) · [游戏示例《星际邮差》](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [最小交互示例](examples/hello/src/main.rt) · [MIT 许可](LICENSE)
 
 ## 跑通第一个窗口
 
@@ -147,8 +147,25 @@ bin/build tests/quicklook.rt build/quicklook
 build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
 ```
 
+## 截图、贴图与历史记录
+
+应用逻辑使用 Open Rattle。框架以 [Rattle 接口](src/tools.rt) 封装 [Objective-C 系统调用和原生视图](native)。`bin/build` 将其编入随应用签名的动态库，调用方无需自行实现 AppKit 回调。以下操作在主线程执行。
+
+| 接口 | 用法 |
+| --- | --- |
+| `tools::capture(kind, output, chinese)` | 用户点击后发起。可选 `Capture::Area`、`Window`、`Display`。传入尚不存在的 PNG 绝对路径。只有发起截图才请求屏幕授权。 |
+| `tools::annotate(input, output, chinese)` | 原生标注窗口，支持箭头、方框、画笔、文字、马赛克、裁剪、撤销与重做。写出新 PNG，保留原件。 |
+| `tools::pin_image`、`pin_text` | 返回独立窗口 ID，0 表示失败。可用 `opacity`、`click_through`、`restore_pins`、`close_pins` 操作窗口，管理操作的 ID 为 0 时作用于全部。 |
+| `tools::recognize(path)`、`sample_color()` | Vision 异步识别中英文，系统取色器返回 HEX 和 RGB。 |
+| `tools::search`、`confirm`、`save_copy` | 搜索框、确认对话框和另存副本。 |
+| `App::shortcuts()` | 对设置了 `hot_key` 的面板添加 Control–Option 组合键。返回虚拟键码与菜单命令 ID 对。 |
+| `Clipboard::revision()`、`changed(&mut revision, excluded)` | 仅在得到用户同意后开始轮询。先取当前计数，跳过已有内容。私密标记和以逗号分隔的来源排除规则可能漏检。 |
+| [`history::Store`](src/history.rt) | SQLite 存储。按数据流分别设置记录数和字节预算，支持收藏、过期、删除、按流清空。可用 `sandbox::application_support` 获取应用数据目录。 |
+
+异步任务运行期间让 `frame_rate()` 返回正数，在 `Event::Tick` 中循环调用 `tools::poll()`，直到返回 `None`。消费 `Completion` 枚举中的结果、取消和错误。参见[示例](tests/tools.rt)。`bin/test` 使用测试图和独立剪贴板，不截取桌面。设置 `RK_CAPTURE_TEST=1` 可以用 ScreenCaptureKit 仅截取测试进程自己的贴图窗口。真实桌面授权、显示器选择和取色需在图形会话中另测。
+
 ## 范围与致谢
 
-这是原生窗口与 2D 画布的第一版。按钮属于自绘图形，尚无独立的辅助功能节点。当前不包含多窗口、输入法编辑控件或 Metal 后端。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。GUI 构建未经过形式化证明。
+每个进程有一个主画布，可同时显示多张贴图、截图选区和一个标注编辑器。自绘按钮尚无独立的辅助功能节点，暂不支持通用多文档窗口和 Metal 渲染。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。GUI 构建未经过形式化证明。
 
 [Objective-C 调用封装](src/objc.rt) 与 [窗口注册、消息循环](src/window.rt) 参考并改编自 [battle](https://github.com/midagedev/battle/tree/ea0f5a881ec3bcb64884e8881541bd3e983d556e) 的 MIT 代码。源代码保留 [许可及版权声明](NOTICE-battle.txt)，bin/app 会把声明放入应用资源。项目其余代码采用 [MIT 许可](LICENSE)。

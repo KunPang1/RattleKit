@@ -1,0 +1,143 @@
+//! macOS UI services. Call from the main thread; drain poll() on Tick
+//! while work is in progress. Native completion blocks never enter Rattle.
+use crate::objc::*;
+unsafe extern "C" {
+    fn rk_next_event() -> Id;
+    fn rk_screen_access() -> bool;
+    fn rk_capture(kind: isize, output: Id, zh: bool) -> bool;
+    fn rk_sample_color();
+    fn rk_recognize(path: Id);
+    fn rk_annotate(input: Id, output: Id, zh: bool) -> bool;
+    fn rk_pin(value: Id, text: bool, zh: bool) -> isize;
+    fn rk_pins(action: isize, id: isize, value: f64) -> isize;
+    fn rk_search(title: Id, value: Id, ok: Id, cancel: Id) -> Id;
+    fn rk_confirm(title: Id, body: Id, ok: Id, cancel: Id) -> bool;
+    fn rk_preference(key: Id) -> Id;
+    fn rk_save_preference(key: Id, value: Id);
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Capture {
+    Area,
+    Window,
+    Display,
+}
+pub enum Completion {
+    Screenshot(String),
+    Edited(String),
+    Recognized(String),
+    Color(String, String),
+    Cancelled,
+    EditorClosed,
+    PermissionDenied,
+    CaptureFailed,
+    RecognitionFailed,
+    ImageFailed,
+    PinCopied,
+    ClickThrough,
+}
+pub fn poll() -> Option<Completion> {
+    unsafe {
+        let raw = rk_next_event();
+        if raw.is_null() {
+            return None;
+        }
+        let event = text_value(raw);
+        let (key, value) = event.split_once('\n')?;
+        Some(match key {
+            "capture" => Completion::Screenshot(value.to_string()),
+            "edited" => Completion::Edited(value.to_string()),
+            "text" => Completion::Recognized(value.to_string()),
+            "color" => {
+                let (hex, rgb) = value.split_once('\n')?;
+                Completion::Color(hex.to_string(), rgb.to_string())
+            }
+            "editorClosed" => Completion::EditorClosed,
+            "permission" => Completion::PermissionDenied,
+            "captureError" => Completion::CaptureFailed,
+            "visionError" => Completion::RecognitionFailed,
+            "imageError" => Completion::ImageFailed,
+            "copied" => Completion::PinCopied,
+            "locked" => Completion::ClickThrough,
+            _ => Completion::Cancelled,
+        })
+    }
+}
+/// This check does not prompt. Only capture() requests permission.
+pub fn screen_access() -> bool {
+    unsafe { rk_screen_access() }
+}
+pub fn capture(kind: Capture, output: &str, chinese: bool) -> bool {
+    output.starts_with('/') && unsafe { rk_capture(kind as isize, string(output), chinese) }
+}
+pub fn sample_color() {
+    unsafe { rk_sample_color() }
+}
+pub fn recognize(path: &str) {
+    unsafe { rk_recognize(string(path)) }
+}
+pub fn annotate(input: &str, output: &str, chinese: bool) -> bool {
+    output.starts_with('/') && unsafe { rk_annotate(string(input), string(output), chinese) }
+}
+pub fn pin_image(path: &str, chinese: bool) -> isize {
+    unsafe { rk_pin(string(path), false, chinese) }
+}
+pub fn pin_text(text: &str, chinese: bool) -> isize {
+    unsafe { rk_pin(string(text), true, chinese) }
+}
+pub fn pin_count() -> isize {
+    unsafe { rk_pins(0, 0, 0.0) }
+}
+/// Use id 0 for all pins.
+pub fn restore_pins(id: isize) {
+    unsafe {
+        rk_pins(1, id, 0.0);
+    }
+}
+pub fn close_pins(id: isize) {
+    unsafe {
+        rk_pins(2, id, 0.0);
+    }
+}
+pub fn opacity(id: isize, value: f64) {
+    unsafe {
+        rk_pins(3, id, value);
+    }
+}
+pub fn click_through(id: isize) {
+    unsafe {
+        rk_pins(4, id, 0.0);
+    }
+}
+pub fn search(title: &str, value: &str, ok: &str, cancel: &str) -> Option<String> {
+    unsafe {
+        let s = rk_search(string(title), string(value), string(ok), string(cancel));
+        if s.is_null() { None } else { Some(text_value(s)) }
+    }
+}
+pub fn confirm(title: &str, message: &str, ok: &str, cancel: &str) -> bool {
+    unsafe { rk_confirm(string(title), string(message), string(ok), string(cancel)) }
+}
+pub fn preference(key: &str) -> String {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let result = text_value(rk_preference(string(key)));
+        objc_autoreleasePoolPop(pool);
+        result
+    }
+}
+pub fn save_preference(key: &str, value: &str) {
+    unsafe { rk_save_preference(string(key), string(value)) }
+}
+
+pub fn save_copy(path: &str, name: &str) -> bool {
+    unsafe extern "C" {
+        fn rk_save_copy(path: Id, name: Id) -> bool;
+    }
+    unsafe { rk_save_copy(string(path), string(name)) }
+}
+pub fn local_date(seconds: i64) -> String {
+    unsafe extern "C" {
+        fn rk_date_string(seconds: i64) -> Id;
+    }
+    unsafe { text_value(rk_date_string(seconds)) }
+}

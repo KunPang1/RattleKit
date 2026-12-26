@@ -1,0 +1,74 @@
+#![dialect(Rust)]
+// Exercise native windows and asynchronous Vision without screen permission
+// or any access to the general pasteboard.
+use rattlekit::{App, Canvas, Event, Window, desktop, run_panel, tools};
+struct Check {
+    started: bool,
+    done: bool,
+    path: String,
+}
+impl App for Check {
+    fn event(&mut self, e: Event) {
+        let Event::Tick(t) = e else {
+            return;
+        };
+        if !self.started {
+            self.started = true;
+            let a = tools::pin_image(&self.path, false);
+            let b = tools::pin_text("Test note", true);
+            assert!(a > 0 && b > a && tools::pin_count() == 2);
+            tools::opacity(a, 0.6);
+            tools::click_through(b);
+            tools::restore_pins(0);
+            tools::close_pins(b);
+            assert_eq!(tools::pin_count(), 1);
+            tools::recognize(&self.path);
+        }
+        if t > 0.35 && tools::pin_count() > 0 {
+            tools::close_pins(0);
+        }
+        if let Some(event) = tools::poll() {
+            if let tools::Completion::Recognized(text) = event {
+                println!("Vision text: {}", text);
+                assert!(text.to_lowercase().contains("demo") || text.to_lowercase().contains("rattle"));
+                self.done = true;
+            } else {
+                panic!("Unexpected native event");
+            }
+        }
+        assert!(t < 50.0);
+    }
+    fn draw(&self, _: &mut Canvas) {}
+    fn finished(&self) -> bool {
+        self.done
+    }
+    fn frame_rate(&self) -> u32 {
+        10
+    }
+}
+fn main() -> u8 {
+    let path = std::env::args().nth(1).unwrap_or_else(|| {
+        let exe = std::path::PathBuf::from(desktop::executable_path().unwrap());
+        exe.parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("Resources/probe.png")
+            .to_str()
+            .unwrap()
+            .to_string()
+    });
+    let mut state = Check {
+        started: false,
+        done: false,
+        path,
+    };
+    let status = run_panel(
+        Window::new("Native services test", 180.0, 85.0),
+        desktop::Panel::new("pin"),
+        &mut state,
+    );
+    assert!(state.done && status == 0);
+    println!("Pins, opacity, click-through, restore, close and async OCR passed");
+    status
+}

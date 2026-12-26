@@ -44,6 +44,10 @@ pub trait App {
         Vec::new()
     }
     fn menu_action(&mut self, _id: isize) {}
+    /// Additional Control-Option key codes and menu command IDs for panels with a hot key.
+    fn shortcuts(&self) -> Vec<(u16, u16)> {
+        Vec::new()
+    }
     /// Called when Quick Look navigates to an item in the supplied list.
     fn preview_changed(&mut self, _index: usize) {}
     /// A second click follows the normal mouse events.
@@ -330,7 +334,9 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>, panel: Opt
         let mut host = panel.as_ref().map(|opt| {
             put(app, sel("setDelegate:\0"), view);
             *HANDLE.lock().unwrap() = opt.handle;
-            Host::new(opt, window, view, &config.title, frame, available)
+            let mut host = Host::new(opt, window, view, &config.title, frame, available);
+            host.bind_shortcuts(&state.shortcuts());
+            host
         });
         get_flag_id(window, sel("makeFirstResponder:\0"), view);
         if let Some(path) = output {

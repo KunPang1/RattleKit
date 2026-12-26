@@ -2,9 +2,9 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Build a native, single-window macOS app in Rattle on Apple Silicon. RattleKit uses AppKit for windows, input and text, and Core Graphics for 2D drawing. You can build the library and your app without Swift, a Rust compiler, WebView or SDL.
+Build a native macOS app in Rattle on Apple Silicon. RattleKit uses AppKit for windows, input and text, and Core Graphics for 2D drawing. You can build the library and your app without Swift, a Rust compiler, WebView or SDL.
 
-[DropDock file shelf](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/DropDock) · [OrbitPost game](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Counter example](examples/hello/src/main.rt) · [MIT license](LICENSE)
+[Droply desktop tools](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/Droply) · [OrbitPost game](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Counter example](examples/hello/src/main.rt) · [MIT license](LICENSE)
 
 ## Run the counter
 
@@ -145,9 +145,26 @@ bin/build tests/quicklook.rt build/quicklook
 build/quicklook "$PWD/README.md" "$PWD/build/probe.png"
 ```
 
+## Capture, pins and local history
+
+The [Rattle API](src/tools.rt) wraps [Objective-C framework calls and native views](native). The build includes these in the signed adapter library. Call UI services on the main thread.
+
+| API | Usage |
+| --- | --- |
+| `tools::capture(kind, output, chinese)` | Start from a user action. Choose `Capture::Area`, `Window` or `Display`. Pass a fresh absolute PNG path. Only starting capture requests screen access. |
+| `tools::annotate(input, output, chinese)` | Open the native markup window with arrow, rectangle, pen, text, mosaic, crop and undo/redo. Writes a separate PNG. |
+| `tools::pin_image`, `pin_text` | Return a window ID or zero on failure. Control pins with `opacity`, `click_through`, `restore_pins` and `close_pins`. For management calls, ID zero targets all pins. |
+| `tools::recognize(path)`, `sample_color()` | Run English and Simplified Chinese OCR with Vision or get HEX and RGB values from the system sampler. |
+| `tools::search`, `confirm`, `save_copy` | Present a search field, confirmation dialog or save panel. |
+| `App::shortcuts()` | For a panel with a `hot_key`, return extra Control–Option virtual key codes paired with menu command IDs. |
+| `Clipboard::revision()`, `changed(&mut revision, excluded)` | After opt-in, take a baseline before polling. Private markers and comma-separated source exclusions are best effort. |
+| [`history::Store`](src/history.rt) | SQLite streams with entry and byte budgets, favorites, expiration and deletion. Use `sandbox::application_support` for local storage. |
+
+While waiting for work, return a positive `frame_rate()` and drain `tools::poll()` on `Event::Tick`. Match `Completion` for results, cancellation and errors. See the [example](tests/tools.rt). `bin/test` uses synthetic images and private pasteboards. Set `RK_CAPTURE_TEST=1` to include a ScreenCaptureKit round trip targeting only the test process’s pin window. Test desktop authorization, monitor selection and color picking separately.
+
 ## Scope and credits
 
-This version supports one native window and a 2D canvas. Drawn buttons lack individual accessibility nodes. Multi-window apps, input method editors and Metal rendering are outside the current scope.
+There is one primary canvas per process. Native helper windows support multiple pins, selection overlays and one markup editor. Drawn buttons lack individual accessibility nodes. General multi-document windows and Metal rendering are outside the current scope.
 
 Rattle compiles the app and library from `.rt` files written in its Rust dialect. The system interface uses the Objective-C runtime, the C ABI and platform support from the toolchain. The GUI build has no formal proof.
 

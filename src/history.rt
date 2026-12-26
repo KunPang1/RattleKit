@@ -1,0 +1,222 @@
+//! Bounded, local SQLite storage for a timeline of opaque byte payloads.
+//! Use separate streams for independently clearable histories. Single writer.
+use crate::objc::{Id, NIL};
+use std::ffi::CString;
+unsafe extern "C" {
+    fn sqlite3_open(path: *const u8, db: *mut Id) -> i32;
+    fn sqlite3_close(db: Id) -> i32;
+    fn sqlite3_prepare_v2(db: Id, sql: *const u8, n: i32, stmt: *mut Id, tail: Id) -> i32;
+    fn sqlite3_bind_blob(stmt: Id, col: i32, bytes: *const u8, n: i32, destructor: Id) -> i32;
+    fn sqlite3_step(stmt: Id) -> i32;
+    fn sqlite3_finalize(stmt: Id) -> i32;
+    fn sqlite3_column_int64(stmt: Id, col: i32) -> i64;
+    fn sqlite3_column_bytes(stmt: Id, col: i32) -> i32;
+    fn sqlite3_column_blob(stmt: Id, col: i32) -> *const u8;
+    fn sqlite3_last_insert_rowid(db: Id) -> i64;
+}
+pub struct Store {
+    db: Id,
+}
+#[derive(Clone)]
+pub struct Entry {
+    pub id: i64,
+    pub kind: i64,
+    pub title: String,
+    pub starred: bool,
+    pub created: i64,
+}
+struct Query(Id);
+impl Drop for Query {
+    fn drop(&mut self) {
+        unsafe {
+            sqlite3_finalize(self.0);
+        }
+    }
+}
+impl Drop for Store {
+    fn drop(&mut self) {
+        unsafe {
+            sqlite3_close(self.db);
+        }
+    }
+}
+impl Query {
+    fn bind(&self, i: i32, bytes: &[u8]) -> bool {
+        // SQLite copies the input (SQLITE_TRANSIENT).
+        bytes.len() < 2147483647
+            && unsafe {
+                sqlite3_bind_blob(self.0, i, bytes.as_ptr(), bytes.len() as i32, usize::MAX as Id) == 0
+            }
+    }
+    fn step(&self) -> i32 {
+        unsafe { sqlite3_step(self.0) }
+    }
+    fn number(&self, i: i32) -> i64 {
+        unsafe { sqlite3_column_int64(self.0, i) }
+    }
+    fn bytes(&self, i: i32) -> Vec<u8> {
+        unsafe {
+            let p = sqlite3_column_blob(self.0, i);
+            let n = sqlite3_column_bytes(self.0, i);
+            if p.is_null() || n <= 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(p, n as usize).to_vec()
+            }
+        }
+    }
+}
+impl Store {
+    pub fn open(path: &str) -> Option<Self> {
+        let name = CString::new(path).ok()?;
+        let mut db = NIL;
+        if unsafe { sqlite3_open(name.as_ptr().cast(), &mut db) } != 0 {
+            if !db.is_null() {
+                unsafe {
+                    sqlite3_close(db);
+                }
+            }
+            return None;
+        }
+        let s = Self { db };
+        if !s.exec("PRAGMA secure_delete=ON")
+            || !s.exec("PRAGMA temp_store=MEMORY")
+            || !s.exec("CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT,stream INTEGER,kind INTEGER,title BLOB,payload BLOB,star INTEGER DEFAULT 0,created INTEGER DEFAULT(unixepoch()))")
+        { return None; }
+        Some(s)
+    }
+    fn query(&self, sql: &str) -> Option<Query> {
+        let s = CString::new(sql).ok()?;
+        let mut stmt = NIL;
+        if unsafe { sqlite3_prepare_v2(self.db, s.as_ptr().cast(), -1, &mut stmt, NIL) } != 0
+            || stmt.is_null()
+        {
+            return None;
+        }
+        Some(Query(stmt))
+    }
+    fn exec(&self, sql: &str) -> bool {
+        let Some(q) = self.query(sql) else {
+            return false;
+        };
+        loop {
+            let code = q.step();
+            if code != 100 {
+                return code == 101;
+            }
+        }
+    }
+    pub fn list(&self, stream: i64) -> Vec<Entry> {
+        let mut rows = Vec::new();
+        if let Some(q) = self.query(&format!(
+            "SELECT id,kind,title,star,created FROM entries WHERE stream={} ORDER BY id DESC",
+            stream
+        )) {
+            while q.step() == 100 {
+                rows.push(Entry {
+                    id: q.number(0),
+                    kind: q.number(1),
+                    title: String::from_utf8(q.bytes(2)).unwrap_or_default(),
+                    starred: q.number(3) != 0,
+                    created: q.number(4),
+                });
+            }
+        }
+        rows
+    }
+    pub fn read(&self, id: i64) -> Option<Vec<u8>> {
+        let q = self.query(&format!("SELECT payload FROM entries WHERE id={}", id))?;
+        if q.step() == 100 { Some(q.bytes(0)) } else { None }
+    }
+    /// Budget is per stream. Never evict a favorite to admit a new entry.
+    pub fn append(
+        &self,
+        stream: i64,
+        kind: i64,
+        title: &str,
+        bytes: &[u8],
+        count: usize,
+        budget: usize,
+    ) -> Option<i64> {
+        if bytes.is_empty()
+            || bytes.len() > budget
+            || title.len() > 1048576
+            || count == 0
+            || !self.exec("BEGIN IMMEDIATE")
+        {
+            return None;
+        }
+        let result = self.insert(stream, kind, title, bytes, count, budget);
+        if result.is_some() && self.exec("COMMIT") {
+            return result;
+        }
+        self.exec("ROLLBACK");
+        None
+    }
+    fn insert(
+        &self,
+        stream: i64,
+        kind: i64,
+        title: &str,
+        bytes: &[u8],
+        count: usize,
+        budget: usize,
+    ) -> Option<i64> {
+        let q = self.query(&format!(
+            "INSERT INTO entries(stream,kind,title,payload) VALUES({},{},?,?)",
+            stream, kind
+        ))?;
+        if !q.bind(1, title.as_bytes()) || !q.bind(2, bytes) || q.step() != 101 {
+            return None;
+        }
+        let id = unsafe { sqlite3_last_insert_rowid(self.db) };
+        let q=self.query(&format!("SELECT id,star,length(payload)+length(title) FROM entries WHERE stream={} ORDER BY star DESC,id DESC",stream))?;
+        let mut total = 0usize;
+        let mut n = 0usize;
+        let mut keep = false;
+        let mut remove = Vec::new();
+        loop {
+            let code = q.step();
+            if code == 101 {
+                break;
+            }
+            if code != 100 {
+                return None;
+            }
+            let key = q.number(0);
+            total += q.number(2) as usize;
+            n += 1;
+            if n > count || total > budget {
+                if q.number(1) == 0 {
+                    remove.push(key);
+                }
+            } else if key == id {
+                keep = true;
+            }
+        }
+        if !keep {
+            return None;
+        }
+        for key in remove {
+            if !self.remove(key) {
+                return None;
+            }
+        }
+        Some(id)
+    }
+    pub fn favorite(&self, id: i64, on: bool) -> bool {
+        self.exec(&format!("UPDATE entries SET star={} WHERE id={}", on as i32, id))
+    }
+    pub fn remove(&self, id: i64) -> bool {
+        self.exec(&format!("DELETE FROM entries WHERE id={}", id))
+    }
+    pub fn clear(&self, stream: i64) -> bool {
+        self.exec(&format!("DELETE FROM entries WHERE stream={}", stream))
+    }
+    pub fn expire(&self, stream: i64, seconds: u32) -> bool {
+        self.exec(&format!(
+            "DELETE FROM entries WHERE stream={} AND star=0 AND created<=unixepoch()-{}",
+            stream, seconds
+        ))
+    }
+}
