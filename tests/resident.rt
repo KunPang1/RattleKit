@@ -44,6 +44,12 @@ impl MultiApp for Agent {
                 assert!(d.backdrop(1, false));
                 assert!(d.interactive_overlay(1, true));
                 assert!(d.all_spaces(1, true));
+                let p = d.pointer();
+                assert!(p.x.is_finite() && p.y.is_finite());
+                if let Some(r) = d.front_window() { assert!(r.size.w >= 100.0); }
+                assert!(!d.pass_through(0, true));
+                assert!(d.pass_through(1, true) && d.pass_through(1, false));
+                assert!(!d.opacity(1, 1.1) && d.opacity(1, 0.7) && d.opacity(1, 1.0));
                 d.show(1, true);
             }
             1 => {

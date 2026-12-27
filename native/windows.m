@@ -116,3 +116,29 @@ void rk_backdrop(NSWindow *window, BOOL enabled) {
     window.hidesOnDeactivate = !enabled;
     window.level = enabled ? NSFloatingWindowLevel - 1 : NSFloatingWindowLevel;
 }
+
+// Same desktop coordinates as rk_window_bounds. No event tap or capture.
+NSPoint rk_pointer_position(void) {
+    return flip((NSRect){NSEvent.mouseLocation, NSZeroSize}).origin;
+}
+// Window Server reports global top-left coordinates. Only return geometry
+// for the front application's first substantial, normal-level window.
+BOOL rk_front_frame(NSRect *result) {
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (!front || front.processIdentifier == NSRunningApplication.currentApplication.processIdentifier)
+        return NO;
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *info in list) {
+        if ([info[(id)kCGWindowOwnerPID] intValue] != front.processIdentifier ||
+            [info[(id)kCGWindowLayer] intValue] != 0 || [info[(id)kCGWindowAlpha] doubleValue] <= 0)
+            continue;
+        CGRect frame;
+        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &frame)
+            && frame.size.width >= 100 && frame.size.height >= 60) {
+            *result = frame;
+            return YES;
+        }
+    }
+    return NO;
+}

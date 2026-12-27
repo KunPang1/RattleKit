@@ -7,6 +7,8 @@ use crate::{Event, pt};
 use std::sync::Mutex;
 use std::time::Instant;
 unsafe extern "C" {
+    fn rk_pointer_position() -> Point;
+    fn rk_front_frame(out: *mut Rect) -> bool;
     fn rk_visible_area() -> Rect;
     fn rk_visible_area_at(point: Point) -> Rect;
     fn rk_window_bounds(window: Id) -> Rect;
@@ -58,6 +60,18 @@ pub enum Change {
     Minimized(bool),
     Closed,
 }
+/// Local points. Scroll is in AppKit deltas and pinch is fractional change.
+/// Multiple clicks use the user's system click interval and distance.
+#[derive(Clone, Copy, Debug)]
+pub enum Gesture {
+    Click(Point, isize),
+    Scroll(Point, f64, f64),
+    Magnify(Point, f64),
+}
+enum Dispatch {
+    Change(Change),
+    Gesture(Gesture),
+}
 /// One model drives all windows on the main thread. The index into the
 /// initial setup vector identifies a window throughout its lifetime.
 pub trait MultiApp {
@@ -70,6 +84,8 @@ pub trait MultiApp {
         Vec::new()
     }
     fn menu_action(&mut self, _desk: &mut Desktop, _command: isize) {}
+    /// Additional gesture metadata. Click arrives before the matching Down.
+    fn gesture(&mut self, _desk: &mut Desktop, _id: usize, _event: Gesture) {}
     fn setup(&mut self, visible: Rect) -> Vec<Spec>;
     fn event(&mut self, windows: &mut Desktop, id: usize, change: Change);
     /// Delivered on the main thread for windows that opted into accept_files.
@@ -106,6 +122,28 @@ fn fits(r: Rect) -> bool {
     valid(r.size) && r.origin.x.abs() < 1.0e7 && r.origin.y.abs() < 1.0e7
 }
 impl Desktop {
+    /// Current pointer location, even when another app has keyboard focus.
+    pub fn pointer(&self) -> Point {
+        unsafe { rk_pointer_position() }
+    }
+    /// Best-effort bounds of the front external app, without window titles.
+    pub fn front_window(&self) -> Option<Rect> {
+        let mut r = crate::rect(0.0, 0.0, 0.0, 0.0);
+        if unsafe { rk_front_frame(&mut r) } && fits(r) { Some(r) } else { None }
+    }
+    /// Pass clicks to the window below without changing stacking or visibility.
+    pub fn pass_through(&mut self, id: usize, pass: bool) -> bool {
+        let s = &self.slots[id];
+        if s.closed || !s.overlay { return false; }
+        unsafe { flag(s.win, sel("setIgnoresMouseEvents:\0"), pass); }
+        true
+    }
+    pub fn opacity(&mut self, id: usize, alpha: f64) -> bool {
+        let s = &self.slots[id];
+        if s.closed || !(0.0..=1.0).contains(&alpha) { return false; }
+        unsafe { set_real(s.win, sel("setAlphaValue:\0"), alpha); }
+        true
+    }
     pub fn len(&self) -> usize {
         self.slots.len()
     }
@@ -322,7 +360,7 @@ impl Desktop {
 }
 static FRAMES: Mutex<Vec<Option<Canvas>>> = Mutex::new(Vec::new());
 static CONTEXT: Mutex<Option<(usize, Point)>> = Mutex::new(None);
-static INPUT: Mutex<Vec<(usize, Change)>> = Mutex::new(Vec::new());
+static INPUT: Mutex<Vec<(usize, Dispatch)>> = Mutex::new(Vec::new());
 fn index(view: Id) -> usize {
     unsafe { get_int(view, sel("tag\0")) as usize }
 }
@@ -371,6 +409,19 @@ extern "C" fn input(view: Id, action: Sel, e: Id) {
                 get_point(e, sel("locationInWindow\0")),
                 NIL,
             );
+            if action == sel("scrollWheel:\0") || action == sel("magnifyWithEvent:\0") {
+                let gesture = if action == sel("scrollWheel:\0") {
+                    Gesture::Scroll(p, real(e, sel("scrollingDeltaX\0")), real(e, sel("scrollingDeltaY\0")))
+                } else {
+                    Gesture::Magnify(p, real(e, sel("magnification\0")))
+                };
+                INPUT.lock().unwrap().push((index(view), Dispatch::Gesture(gesture)));
+                return;
+            }
+            if action == sel("mouseDown:\0") {
+                let count = get_int(e, sel("clickCount\0")) as isize;
+                INPUT.lock().unwrap().push((index(view), Dispatch::Gesture(Gesture::Click(p, count))));
+            }
             if action == sel("rightMouseDown:\0") {
                 *CONTEXT.lock().unwrap() = Some((index(view), p));
                 return;
@@ -386,7 +437,7 @@ extern "C" fn input(view: Id, action: Sel, e: Id) {
             }
         };
         let id = index(view);
-        INPUT.lock().unwrap().push((id, Change::Input(event)));
+        INPUT.lock().unwrap().push((id, Dispatch::Change(Change::Input(event))));
     }
 }
 enum DropEvent {
@@ -440,6 +491,8 @@ fn register() -> Id {
         for name in [
             "mouseDown:\0",
             "rightMouseDown:\0",
+            "scrollWheel:\0",
+            "magnifyWithEvent:\0",
             "mouseDragged:\0",
             "mouseUp:\0",
             "mouseMoved:\0",
@@ -501,7 +554,7 @@ impl Desktop {
         self.show(id, spec.visible);
         true
     }
-    fn changes(&mut self) -> Vec<(usize, Change)> {
+    fn changes(&mut self) -> Vec<(usize, Dispatch)> {
         let mut changes = Vec::new();
         for (i, s) in self.slots.iter_mut().enumerate() {
             if s.closed {
@@ -510,7 +563,7 @@ impl Desktop {
             unsafe {
                 if rk_closed(s.win) {
                     s.closed = true;
-                    changes.push((i, Change::Closed));
+                    changes.push((i, Dispatch::Change(Change::Closed)));
                     continue;
                 }
                 if !s.overlay && rk_dismissed(s.win) {
@@ -519,13 +572,13 @@ impl Desktop {
                 let mini = get_flag(s.win, sel("isMiniaturized\0"));
                 if s.mini != mini {
                     s.mini = mini;
-                    changes.push((i, Change::Minimized(mini)));
+                    changes.push((i, Dispatch::Change(Change::Minimized(mini))));
                 }
                 if !mini {
                     s.bounds = rk_window_bounds(s.win);
                     if s.bounds != s.reported {
                         s.reported = s.bounds;
-                        changes.push((i, Change::Frame(s.bounds)));
+                        changes.push((i, Dispatch::Change(Change::Frame(s.bounds))));
                     }
                 }
             }
@@ -565,7 +618,10 @@ fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop, mut status: Opt
                     }
                 }
                 for (id, event) in changes {
-                    state.event(desk, id, event);
+                    match event {
+                        Dispatch::Change(change) => state.event(desk, id, change),
+                        Dispatch::Gesture(gesture) => state.gesture(desk, id, gesture),
+                    }
                 }
                 if !desk
                     .slots
