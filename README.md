@@ -1,25 +1,43 @@
 # RattleKit
 
-**English** | [简体中文](README.zh-CN.md)
+**English** · [简体中文](README.zh-CN.md)
 
-Build a native macOS app in Rattle on Apple Silicon. RattleKit uses AppKit for windows, input and text, and Core Graphics for 2D drawing. You can build the library and your app without Swift, a Rust compiler, WebView or SDL.
+**Build native macOS apps and games in [Open Rattle](https://github.com/openrattleorg/rattle).** Draw with Core Graphics, handle AppKit events and give each window its own canvas. Runs on Apple Silicon with macOS 15 or later.
 
-[Droply desktop tools](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/Droply) · [OrbitPost game](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Counter example](examples/hello/src/main.rt) · [MIT license](LICENSE)
+[Run the counter](#run-the-counter) · [Explore the API](#windows-and-events) · [Download the games](https://github.com/KunPang1/RattleKit-demo#downloads) · [MIT license](LICENSE)
+
+[![Dragging a cloud window above a garden sends rain through the gap and makes flowers grow](docs/media/borrowed-rain.gif)](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/README.md)
+
+*Borrowed Rain, a level from [Between Windows](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/README.md). The game renderer supplies the sample desktop and title bars for this replay. In the game, each scene is a separate Mac window.*
+
+## How the rain crosses windows
+
+1. [Set up the windows](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/main.rt#L441-L465). The game implements [`MultiApp`](src/windows.rt#L57-L68). When a player drags a window, `Change::Frame` gives the game its new bounds.
+2. [Compare the frames](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/world.rt#L113-L123). Rain falls when the cloud is above the garden, the centers line up and the gap is small enough.
+3. [Draw across the gap](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/art.rt#L660-L705). A transparent [overlay](#multiple-windows) draws the falling drops and lets clicks pass through.
+
+| What to build | Start here |
+| --- | --- |
+| A first window with a button | [Counter source](examples/hello/src/main.rt) · [Canvas drawing](#canvas) |
+| A menu bar app for files and screenshots | [Droply](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/Droply) · [Drag and drop](#desktop-panels-and-file-transfer) · [OCR](#on-device-ocr) |
+| A puzzle with animated scenes | [OrbitPost](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Mochi Tide](https://github.com/KunPang1/RattleKit-demo/tree/main/games/MochiTide) |
+| A sandboxed app bundle | [Signing and packaging](#app-sandbox-and-distribution) |
 
 ## Run the counter
 
-Use an Apple Silicon Mac with macOS 15 or later, a graphical login session, Apple Command Line Tools and Python 3. Use [Open Rattle's macos-host branch](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos) at `87e28cb248b464167978c136681bb7fb07b39389`. Follow the linked instructions to prepare `build/rattle` and `build/libantt_facade.dylib`. Keep the standard library sources and macOS bootstrap scripts in the checkout.
+You need a graphical login session, Apple Command Line Tools and Python 3. No Swift, Rust compiler, WebView or SDL is required. Use [Open Rattle's macos-host branch](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos) at `87e28cb248b464167978c136681bb7fb07b39389`. Follow the linked instructions to prepare `build/rattle` and `build/libantt_facade.dylib`. Keep the standard library sources and macOS bootstrap scripts in the checkout.
 
 Set `OPEN_RATTLE_ROOT` to the built checkout root. The default is `$HOME/.local/share/open-rattle`. The first build caches the standard library.
 
 ```sh
 git clone https://github.com/KunPang1/RattleKit.git
 cd RattleKit
-bin/test
+bin/build examples/hello/src/main.rt build/hello
+bin/app build/hello build/Hello.app local.rattlekit.hello
 open build/Hello.app
 ```
 
-Click the button or press Space to increment the counter. Press Esc to quit. The test also builds a [drawing probe](tests/check.rt), captures its first frame in `build/probe.png` through AppKit and checks geometry, color handling, invalid window sizes and linked dependencies.
+Click the button or press Space to increment the counter. Press Esc to quit. Run `bin/test` separately for the full suite. It builds a [drawing probe](tests/check.rt), captures its first frame in `build/probe.png` through AppKit and checks geometry, color handling, invalid window sizes and linked dependencies.
 
 ## Use RattleKit in another project
 
