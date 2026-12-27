@@ -44,7 +44,7 @@ RattleKit/bin/new HelloMac
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 第一个带按钮的窗口 | [计数器源码](examples/hello/src/main.rt) · [画布绘制](#画布) |
-| 可交互的桌面伙伴 | [另一个我](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/AnotherMe/README.zh-CN.md) · [下载 Apple 芯片版 ZIP](https://github.com/KunPang1/RattleKit-demo/releases/download/anotherme-v1.0.0/AnotherMe-1.0.0-macOS-arm64.zip) · [窗口与手势](src/windows.rt) |
+| 可交互的桌面伙伴 | [另一个我](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/AnotherMe/README.zh-CN.md) · [下载 Apple 芯片版 ZIP](https://github.com/KunPang1/RattleKit-demo/releases/download/anotherme-v1.1.0/AnotherMe-1.1.0-macOS-arm64.zip) · [窗口与手势](src/windows.rt) |
 | 处理文件和截图的菜单栏工具 | [Droply](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/Droply/README.zh-CN.md) · [文件拖放](#桌面面板和文件传递) · [文字识别](#本机文字识别) |
 | 带动画的益智游戏 | [星际邮差](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [麻薯潮汐](https://github.com/KunPang1/RattleKit-demo/blob/main/games/MochiTide/README.zh-CN.md) |
 | 带沙盒的应用包 | [签名与打包](#沙盒与商店打包) |

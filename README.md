@@ -44,7 +44,7 @@ The first build downloads the [ARM64 toolchain](https://github.com/KunPang1/Ratt
 | What to build | Start here |
 | --- | --- |
 | A first window with a button | [Counter source](examples/hello/src/main.rt) · [Canvas drawing](#canvas) |
-| An interactive desktop companion | [Another Me](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/AnotherMe) · [Download ZIP for Apple Silicon](https://github.com/KunPang1/RattleKit-demo/releases/download/anotherme-v1.0.0/AnotherMe-1.0.0-macOS-arm64.zip) · [Windows and gestures](src/windows.rt) |
+| An interactive desktop companion | [Another Me](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/AnotherMe) · [Download ZIP for Apple Silicon](https://github.com/KunPang1/RattleKit-demo/releases/download/anotherme-v1.1.0/AnotherMe-1.1.0-macOS-arm64.zip) · [Windows and gestures](src/windows.rt) |
 | A menu bar app for files and screenshots | [Droply](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/Droply) · [Drag and drop](#desktop-panels-and-file-transfer) · [OCR](#on-device-ocr) |
 | A puzzle with animated scenes | [OrbitPost](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Mochi Tide](https://github.com/KunPang1/RattleKit-demo/tree/main/games/MochiTide) |
 | A sandboxed app bundle | [Signing and packaging](#app-sandbox-and-distribution) |
