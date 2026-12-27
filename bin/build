@@ -2,18 +2,17 @@
 # Usage: bin/build MAIN.rt OUTPUT [NAME=SOURCE.rt ...]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-toolchain=${OPEN_RATTLE_ROOT:-"$HOME/.local/share/open-rattle"}
+if [[ ${1:-} != --prove && ( $# -lt 2 || ! -f ${1:-} ) ]]; then
+  echo "Usage: $0 MAIN.rt OUTPUT [NAME=SOURCE.rt ...]" >&2
+  exit 2
+fi
+toolchain=$("$root/bin/setup")
 compiler="$toolchain/build/rattle"
 bootstrap="$toolchain/rattle/bootstrap/macos"
-if [[ ! -x "$compiler" || ! -f "$bootstrap/prepare_std.py" ]]; then
-  echo 'Set OPEN_RATTLE_ROOT to a built Open Rattle macos-host checkout (see README).' >&2
-  exit 1
-fi
 if [[ ${1:-} == --prove ]]; then
   shift
   exec python3 -B "$bootstrap/prove_macos.py" --rattle "$compiler" --target arm64-macos "$@"
 fi
-[[ $# -ge 2 && -f $1 ]] || { echo "Usage: $0 MAIN.rt OUTPUT [NAME=SOURCE.rt ...]" >&2; exit 2; }
 main=$1
 out=$2
 shift 2

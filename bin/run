@@ -1,0 +1,26 @@
+#!/bin/bash
+# Run the bundled counter or a project with src/main.rt.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ $# -gt 1 || ! -f "${1:-$root/examples/hello}/src/main.rt" ]]; then
+  echo "Usage: $0 [PROJECT_DIRECTORY]  (defaults to the counter)" >&2
+  exit 2
+fi
+if [[ $# == 0 ]]; then
+  project="$root/examples/hello"
+  name=Hello
+  out="$root/build/counter"
+else
+  project=$(cd -- "$1" && pwd)
+  name=$(basename "$project")
+  out="$project/build"
+fi
+[[ "$name" =~ ^[A-Za-z][A-Za-z0-9-]*$ ]] || {
+  echo "Use a project name starting with a letter, followed by letters, digits or hyphens." >&2
+  exit 2
+}
+echo "Building ${name}..."
+"$root/bin/build" "$project/src/main.rt" "$out/$name"
+"$root/bin/app" "$out/$name" "$out/$name.app" "local.rattlekit.$name"
+echo "Opening $out/$name.app"
+open -n "$out/$name.app"

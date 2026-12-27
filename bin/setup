@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Resolve Open Rattle for bin/build. Only the resolved path goes to stdout."""
+import hashlib
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+
+VERSION = "87e28cb24-1"
+ASSET = "open-rattle-macos-arm64.tar.gz"
+URL = f"https://github.com/KunPang1/RattleKit/releases/download/toolchain-{VERSION}/{ASSET}"
+SHA256 = "8322611300f4e6563294638f659c7d2b999d38e131ac6cb726f52a9cdeba00d1"
+
+
+def check(root):
+    compiler = root / "build/rattle"
+    if not compiler.is_file() or not os.access(compiler, os.X_OK):
+        sys.exit(f"Missing executable {compiler}. Check OPEN_RATTLE_ROOT or unset it.")
+    for name in ("build/libantt_facade.dylib", "rattle/bootstrap/macos/prepare_std.py",
+                 "rattle/library/core/src/lib.rt"):
+        if not (root / name).is_file():
+            sys.exit(f"Incomplete Open Rattle installation, missing {root / name}. "
+                     "Check OPEN_RATTLE_ROOT or move the incomplete installation aside.")
+    return root
+
+
+def install(target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        archive = Path(tmp) / ASSET
+        stage = Path(tmp) / "toolchain"
+        stage.mkdir()
+        print(f"Downloading Open Rattle {VERSION} from RattleKit Releases…", file=sys.stderr)
+        subprocess.run(["curl", "-q", "--fail", "--location", "--proto", "=https",
+                        "--retry", "2", "--connect-timeout", "15", "--max-time", "600",
+                        "--progress-bar" if sys.stderr.isatty() else "-sS",
+                        "--output", archive, URL], check=True)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+            sys.exit("Open Rattle checksum mismatch. Nothing was installed. "
+                     "Check your connection or update RattleKit and retry.")
+        subprocess.run(["/usr/bin/tar", "-xzf", archive, "-C", stage], check=True)
+        check(stage)
+        for binary in ("rattle", "libantt_facade.dylib"):
+            subprocess.run(["codesign", "--verify", "--strict", stage / "build" / binary],
+                           check=True)
+        try:
+            stage.rename(target)
+        except OSError:
+            # A concurrent first build may have published the complete directory.
+            if not target.is_dir():
+                raise
+    return check(target)
+
+
+def resolve():
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        sys.exit("RattleKit requires an Apple Silicon Mac. Use a native terminal without Rosetta.")
+    if int(platform.mac_ver()[0].split(".")[0]) < 15 or sys.version_info < (3, 9):
+        sys.exit("RattleKit requires macOS 15 or newer and Python 3.9 or newer.")
+    if subprocess.run(["xcrun", "--find", "clang"], stdout=subprocess.DEVNULL).returncode:
+        sys.exit("Install Apple Command Line Tools with xcode-select --install and retry.")
+    if os.environ.get("OPEN_RATTLE_ROOT"):
+        return check(Path(os.environ["OPEN_RATTLE_ROOT"]).expanduser().resolve())
+    share = Path.home().resolve() / ".local/share"
+    legacy = share / "open-rattle"
+    if legacy.is_dir():
+        return check(legacy.resolve())
+    target = share / "rattlekit" / ("open-rattle-" + VERSION)
+    if target.exists():
+        return check(target)
+    return install(target)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        sys.exit("Usage: bin/setup")
+    try:
+        print(resolve())
+    except (OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Open Rattle setup failed. {error}\nRetry bin/setup or set OPEN_RATTLE_ROOT "
+                 "to a built checkout.")

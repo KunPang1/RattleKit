@@ -6,6 +6,31 @@
 
 [跑通第一个窗口](#跑通第一个窗口) · [查看接口](#窗口和事件) · [下载游戏](https://github.com/KunPang1/RattleKit-demo/blob/main/README.zh-CN.md#下载) · [MIT 许可](LICENSE)
 
+## 跑通第一个窗口
+
+在 Mac 的终端里进入想存放 **HelloMac** 的目录，执行下面两行命令。需要 Apple 芯片、macOS 15 或更高版本、Apple 命令行工具和 Python 3.9 或更高版本。若没有 Git，先运行 `xcode-select --install`。
+
+```sh
+git clone --depth 1 https://github.com/KunPang1/RattleKit.git
+RattleKit/bin/new HelloMac
+```
+
+点击 **Click me +1** 或按空格让计数器加一，按 Esc 退出。试着修改 `HelloMac/src/main.rt` 里的问候语，再执行 `./HelloMac/run` 看效果。签名后的应用在 `HelloMac/build/HelloMac.app`。
+
+已经克隆了框架？在 RattleKit 目录运行 `bin/run` 就能直接体验[计数器](examples/hello/src/main.rt)，无需新建项目。
+
+<details>
+<summary>工具链、离线构建和已有安装</summary>
+
+首次构建会下载 RattleKit 基于 [Open Rattle 87e28cb24](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos) 打包的 [ARM64 工具链](https://github.com/KunPang1/RattleKit/releases/tag/toolchain-87e28cb24-1)。[安装脚本](bin/setup)校验压缩包的 SHA-256 和两个二进制文件的本地签名后，才会安装到 `~/.local/share/rattlekit`。工具链已包含预编译的标准库，后续可以离线构建。无需安装 Rust、输入管理员密码或修改终端配置。
+
+- 运行 `bin/setup` 可以单独准备工具链或查看当前使用的路径。
+- 若已自行构建工具链，可把 `OPEN_RATTLE_ROOT` 设为对应仓库的根目录。否则优先复用已有的 `~/.local/share/open-rattle`。显式配置的路径有误时，构建会停止。用 `unset OPEN_RATTLE_ROOT` 恢复自动选择。
+- 项目和框架可以一起移动。若单独移动了其中一个，运行 `RATTLEKIT=/path/to/RattleKit ./HelloMac/run`。项目名以英文字母开头，可包含英文字母、数字和连字符。新建项目不会覆盖已有目录。
+- 运行 `bin/test` 执行完整测试，其中的[图形探针](tests/check.rt)会把第一帧保存到 `build/probe.png`。
+
+</details>
+
 [![把雨窗拖到旱园上方，雨滴穿过窗口之间的空隙，花朵逐渐绽放](docs/media/borrowed-rain.gif)](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/README.zh-CN.md)
 
 *《窗口之间》第三关「借一场雨」。演示中的桌面和标题栏由游戏渲染器绘制，实际游玩时，每片风景都是独立的 Mac 窗口。*
@@ -22,24 +47,6 @@
 | 处理文件和截图的菜单栏工具 | [Droply](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/Droply/README.zh-CN.md) · [文件拖放](#桌面面板和文件传递) · [文字识别](#本机文字识别) |
 | 带动画的益智游戏 | [星际邮差](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [麻薯潮汐](https://github.com/KunPang1/RattleKit-demo/blob/main/games/MochiTide/README.zh-CN.md) |
 | 带沙盒的应用包 | [签名与打包](#沙盒与商店打包) |
-
-## 跑通第一个窗口
-
-请先登录 Mac 图形界面，准备好 Apple 命令行工具和 Python 3。使用 [Open Rattle 的 macos-host 分支](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，本项目适配的提交为 `87e28cb248b464167978c136681bb7fb07b39389`。请按该版本的说明准备 `build/rattle` 和 `build/libantt_facade.dylib`，保留仓库中的标准库及 macOS 脚本。
-
-将 `OPEN_RATTLE_ROOT` 指向已构建的仓库根目录，默认路径为 `$HOME/.local/share/open-rattle`。首次构建会缓存标准库。
-
-获取源码并运行计数器。无需安装 Swift、Rust 编译器、WebView 或 SDL。
-
-```sh
-git clone https://github.com/KunPang1/RattleKit.git
-cd RattleKit
-bin/build examples/hello/src/main.rt build/hello
-bin/app build/hello build/Hello.app local.rattlekit.hello
-open build/Hello.app
-```
-
-点击按钮或按空格加一，按 Esc 退出。示例入口为 [main.rt](examples/hello/src/main.rt)。另行运行 `bin/test` 可执行完整测试。脚本会创建 [图形探针](tests/check.rt)，通过 AppKit 的视图缓存把第一帧写入 build/probe.png，并检查几何、色彩、非法窗口尺寸和可执行文件依赖。
 
 ## 在另一个工程中使用
 
