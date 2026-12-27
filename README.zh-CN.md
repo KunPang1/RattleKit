@@ -1,27 +1,45 @@
 # RattleKit
 
-[English](README.md) | **简体中文**
+[English](README.md) · **简体中文**
 
-一个面向 Apple Silicon 的Rattle 原生图形库。应用用 `use rattlekit::{App, Canvas, Event, Window, run};` 引用库。窗口和输入由 AppKit 提供，画布使用 CoreGraphics 与 AppKit 的文字绘制。无需 Swift、Rust 编译器、WebView 或 SDL。
+**用 [Open Rattle](https://github.com/openrattleorg/rattle) 编写原生 macOS 应用和游戏。** 用 Core Graphics 绘图，用 AppKit 处理输入，还能为每个窗口分配独立画布。适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。
 
-[文件托盘 Droply](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/Droply/README.zh-CN.md) · [游戏示例《星际邮差》](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [最小交互示例](examples/hello/src/main.rt) · [MIT 许可](LICENSE)
+[跑通第一个窗口](#跑通第一个窗口) · [查看接口](#窗口和事件) · [下载游戏](https://github.com/KunPang1/RattleKit-demo/blob/main/README.zh-CN.md#下载) · [MIT 许可](LICENSE)
+
+[![把雨窗拖到旱园上方，雨滴穿过窗口之间的空隙，花朵逐渐绽放](docs/media/borrowed-rain.gif)](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/README.zh-CN.md)
+
+*《窗口之间》第三关「借一场雨」。演示中的桌面和标题栏由游戏渲染器绘制，实际游玩时，每片风景都是独立的 Mac 窗口。*
+
+## 雨怎么从一扇窗落到另一扇窗
+
+1. [创建窗口](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/main.rt#L441-L465)。游戏实现 [`MultiApp`](src/windows.rt#L57-L68)，玩家拖动窗口时，`Change::Frame` 会传来新的位置和尺寸。
+2. [判断能否下雨](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/world.rt#L113-L123)。当雨窗位于旱园上方，两窗中心对齐、间距合适时，花园就能接到雨水。
+3. [画出跨窗雨滴](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/art.rt#L660-L705)。一层[透明画布](#多窗口)在两窗之间绘制雨滴，鼠标点击仍能穿透。
+
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 第一个带按钮的窗口 | [计数器源码](examples/hello/src/main.rt) · [画布绘制](#画布) |
+| 处理文件和截图的菜单栏工具 | [Droply](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/Droply/README.zh-CN.md) · [文件拖放](#桌面面板和文件传递) · [文字识别](#本机文字识别) |
+| 带动画的益智游戏 | [星际邮差](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [麻薯潮汐](https://github.com/KunPang1/RattleKit-demo/blob/main/games/MochiTide/README.zh-CN.md) |
+| 带沙盒的应用包 | [签名与打包](#沙盒与商店打包) |
 
 ## 跑通第一个窗口
 
-在 Apple 芯片 Mac 上使用 macOS 15 或更高版本、图形登录会话、Apple 命令行工具和 Python 3。使用 [Open Rattle 的 macos-host 分支](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，本项目适配的提交为 `87e28cb248b464167978c136681bb7fb07b39389`。请按该版本的说明准备 `build/rattle` 和 `build/libantt_facade.dylib`，保留仓库中的标准库及 macOS 脚本。
+请先登录 Mac 图形界面，准备好 Apple 命令行工具和 Python 3。使用 [Open Rattle 的 macos-host 分支](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，本项目适配的提交为 `87e28cb248b464167978c136681bb7fb07b39389`。请按该版本的说明准备 `build/rattle` 和 `build/libantt_facade.dylib`，保留仓库中的标准库及 macOS 脚本。
 
 将 `OPEN_RATTLE_ROOT` 指向已构建的仓库根目录，默认路径为 `$HOME/.local/share/open-rattle`。首次构建会缓存标准库。
 
-获取源码并运行测试
+获取源码并运行计数器。无需安装 Swift、Rust 编译器、WebView 或 SDL。
 
 ```sh
 git clone https://github.com/KunPang1/RattleKit.git
 cd RattleKit
-bin/test
+bin/build examples/hello/src/main.rt build/hello
+bin/app build/hello build/Hello.app local.rattlekit.hello
 open build/Hello.app
 ```
 
-点击按钮或按空格加一，按 Esc 退出。示例入口为 [main.rt](examples/hello/src/main.rt)。测试还会创建 [图形探针](tests/check.rt)，通过 AppKit 的视图缓存把第一帧写入 build/probe.png，并检查几何、色彩、非法窗口尺寸和可执行文件依赖。
+点击按钮或按空格加一，按 Esc 退出。示例入口为 [main.rt](examples/hello/src/main.rt)。另行运行 `bin/test` 可执行完整测试。脚本会创建 [图形探针](tests/check.rt)，通过 AppKit 的视图缓存把第一帧写入 build/probe.png，并检查几何、色彩、非法窗口尺寸和可执行文件依赖。
 
 ## 在另一个工程中使用
 
