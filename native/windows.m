@@ -108,3 +108,11 @@ void rk_free_window(void *ptr) {
     if (!window.closed)
         [window close];
 }
+
+// Keep a non-interactive scene below floating panels but above normal
+// application windows. It does not become key when the host deactivates.
+void rk_backdrop(NSWindow *window, BOOL enabled) {
+    window.ignoresMouseEvents = YES;
+    window.hidesOnDeactivate = !enabled;
+    window.level = enabled ? NSFloatingWindowLevel - 1 : NSFloatingWindowLevel;
+}

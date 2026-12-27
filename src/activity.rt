@@ -53,3 +53,30 @@ pub fn frontmost_bundle() -> Option<String> {
         if id.is_empty() { None } else { Some(id) }
     }
 }
+
+/// True when one of the exact bundle IDs has an active Core Audio output
+/// stream. None if process enumeration is unavailable. No audio is captured.
+pub fn playing_any(bundle_ids: &[&str]) -> Option<bool> {
+    unsafe extern "C" {
+        fn rk_playing(allowed: Id) -> i32;
+    }
+    if bundle_ids.is_empty() {
+        return Some(false);
+    }
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let allowed = send(class("NSMutableSet\0"), sel("set\0"));
+        for id in bundle_ids {
+            if !id.is_empty() {
+                put(allowed, sel("addObject:\0"), string(id));
+            }
+        }
+        let value = rk_playing(allowed);
+        objc_autoreleasePoolPop(pool);
+        match value {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+}

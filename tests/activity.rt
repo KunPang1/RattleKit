@@ -7,6 +7,11 @@ fn main() -> u8 {
     let old = activity::local_time(-1);
     assert!(old.hour >= 0 && old.hour < 24);
     assert!(activity::idle_seconds() >= 0.0);
+    assert_eq!(activity::playing_any(&[]), Some(false));
+    assert_eq!(
+        activity::playing_any(&["org.rattlekit.nonexistent.test"]),
+        Some(false)
+    );
     let root = sandbox::temporary_folder().unwrap();
     let path = format!("{}/record.txt", root);
     assert!(sandbox::write_atomic(&path, b"old"));

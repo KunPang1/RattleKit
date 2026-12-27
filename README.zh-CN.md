@@ -164,6 +164,8 @@ if let Some(dir) = sandbox::application_support("MyApp") {
 - 用 `LocalTime.unix` 计算经过的秒数，`day`、`hour` 和 `minute` 表示本地日历时间。`activity::idle_seconds()` 返回距上次输入的秒数，`activity::frontmost_bundle()` 返回可选的前台应用标识。两个函数都不会注册监听或记录历史。建议先征得用户同意再采样，并只保留实际需要的数据。
 - 菜单栏常驻应用可以在没有可见主窗口时启动。让 `MultiApp::status_symbol` 返回 `Some("pawprint.fill")`，实现 `status_menu` 和 `menu_action`，提供让 `finished()` 返回真的退出操作。打包配置中加上 `"agent": true`。右键点击画布也能使用同一份菜单。
 - 对可选的设置窗调用 `desktop.hide_on_close(id, true)`，点击红色关闭按钮或调用 `request_close` 都会隐藏窗口。`focus` 可重新打开，`close` 仍会彻底关闭窗口。用 `all_spaces(id, true)` 让不抢焦点的透明浮窗跟随桌面空间。参阅[常驻模式示例与生命周期测试](tests/resident.rt)。
+- `activity::playing_any(&["com.apple.Music", "com.spotify.client"])` 检查指定应用是否有活跃的 Core Audio 输出流，支持后台应用。进程枚举失败时返回 `None`。静音流也可能计入，不读取音频或曲目信息。
+- 在桌宠背后放置可点击穿透的常驻场景时，另建一个浮层，调用 `desktop.backdrop(id, true)`，按需调用 `desktop.all_spaces(id, true)`，再调用 `desktop.show(id, true)`。场景位于普通窗口之上、交互浮层之下。传入 `false` 恢复默认浮层模式。
 - 创建 `windows::Spec::overlay`，显示前调用 `desktop.interactive_overlay(id, true)`，透明画布就能接收鼠标事件，应用失焦时仍然可见。传入 `false` 恢复点击穿透。用 `desktop.visible_area_at(point)` 查询桌面坐标对应的屏幕可用范围。
 - 调用 `desktop.accept_files(id, true)` 接受 Finder 的文件拖入，实现 `MultiApp::file_hover` 和 `MultiApp::files`，按窗口接收悬停状态与路径。沙盒内可使用 `user-selected.read-only` 导入，在获得访问权期间复制所需内容。
 - `files::thumbnail_png(input, output, max_pixels)` 按图片朝向生成首帧 PNG，输出路径必须是新文件，最长边限制可指定为 1–4096 像素。`sandbox::write_atomic` 在已有可写目录内原子替换文件。

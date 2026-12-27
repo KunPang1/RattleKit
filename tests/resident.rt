@@ -39,6 +39,9 @@ impl MultiApp for Agent {
             0 => {
                 assert!(!d.visible(0));
                 assert!(d.hide_on_close(0, true));
+                assert!(!d.backdrop(0, true));
+                assert!(d.backdrop(1, true));
+                assert!(d.backdrop(1, false));
                 assert!(d.interactive_overlay(1, true));
                 assert!(d.all_spaces(1, true));
                 d.show(1, true);

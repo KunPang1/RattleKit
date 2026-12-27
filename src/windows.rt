@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn rk_free_window(window: Id);
     fn rk_hide_on_close(window: Id, enable: bool);
     fn rk_dismissed(window: Id) -> bool;
+    fn rk_backdrop(window: Id, enabled: bool);
     fn rk_overlay_spaces(window: Id, all: bool);
     fn rk_closed(window: Id) -> bool;
     fn CGContextClearRect(ctx: Id, r: Rect);
@@ -212,11 +213,24 @@ impl Desktop {
             return false;
         }
         unsafe {
+            rk_backdrop(s.win, false);
             flag(s.win, sel("setIgnoresMouseEvents:\0"), !enabled);
             flag(s.win, sel("setHidesOnDeactivate:\0"), !enabled);
             if enabled {
                 put(s.win, sel("makeFirstResponder:\0"), s.view);
             }
+        }
+        true
+    }
+    /// Set a persistent click-through backdrop below interactive overlays.
+    /// Pass false to restore the default overlay mode.
+    pub fn backdrop(&mut self, id: usize, enabled: bool) -> bool {
+        let s = &self.slots[id];
+        if s.closed || !s.overlay {
+            return false;
+        }
+        unsafe {
+            rk_backdrop(s.win, enabled);
         }
         true
     }

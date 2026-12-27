@@ -42,7 +42,7 @@ for name in AppKit Foundation CoreFoundation CoreGraphics ImageIO QuickLookUI Ca
   frameworks+=("-Wl,-reexport_framework,$name")
 done
 xcrun clang -arch arm64 -mmacosx-version-min=15.0 -dynamiclib -fobjc-arc -fblocks -Wall -Werror "$root/native/callbacks.S" "$root"/native/*.m \
-  -framework ScreenCaptureKit -framework Vision -framework CoreML -framework CoreImage -framework QuartzCore -Wl,-reexport-lsqlite3 \
+  -framework ScreenCaptureKit -framework Vision -framework CoreML -framework CoreAudio -framework CoreImage -framework QuartzCore -Wl,-reexport-lsqlite3 \
   -Wl,-install_name,@executable_path/"$image" "${frameworks[@]}" \
   -Wl,-reexport-lobjc -Wl,-reexport-larchive -Wl,-reexport-lSystem -o "$work/$image"
 "$compiler" build --unproved --target arm64-macos --crate-name client --threads 4 \
