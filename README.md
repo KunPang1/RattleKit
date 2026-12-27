@@ -6,6 +6,31 @@
 
 [Run the counter](#run-the-counter) · [Explore the API](#windows-and-events) · [Download the games](https://github.com/KunPang1/RattleKit-demo#downloads) · [MIT license](LICENSE)
 
+## Run the counter
+
+Open Terminal in the folder where you want to create **HelloMac**. You need an Apple Silicon Mac running macOS 15 or later, Apple Command Line Tools and Python 3.9+. If Git is missing, run `xcode-select --install` first.
+
+```sh
+git clone --depth 1 https://github.com/KunPang1/RattleKit.git
+RattleKit/bin/new HelloMac
+```
+
+Click **Click me +1** or press Space to count. Press Esc to quit. Change the greeting in `HelloMac/src/main.rt` and run `./HelloMac/run` to see your edit. The signed app is in `HelloMac/build/HelloMac.app`.
+
+Already cloned the kit? Run `bin/run` inside it to try the [counter](examples/hello/src/main.rt) without creating a project.
+
+<details>
+<summary>Toolchain, offline builds and existing installations</summary>
+
+The first build downloads the [ARM64 toolchain](https://github.com/KunPang1/RattleKit/releases/tag/toolchain-87e28cb24-1) packaged by RattleKit from [Open Rattle 87e28cb24](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos). [Setup](bin/setup) checks the archive SHA-256 and both local code signatures before installing under `~/.local/share/rattlekit`. The bundle includes a precompiled standard library. Subsequent builds work offline. No Rust installation, administrator password or shell profile changes are needed.
+
+- Run `bin/setup` to prepare just the toolchain or print its current location.
+- To use a built checkout, set `OPEN_RATTLE_ROOT` to its root. Otherwise setup reuses `~/.local/share/open-rattle` if present. A broken explicit path stops the build. Use `unset OPEN_RATTLE_ROOT` to return to automatic selection.
+- Keep the project and framework folders together. If you move one, use `RATTLEKIT=/path/to/RattleKit ./HelloMac/run`. Choose a new project name starting with a letter and containing only ASCII letters, digits and hyphens. Existing folders are never overwritten.
+- Run `bin/test` for the full suite, including a [drawing probe](tests/check.rt) that captures its first frame in `build/probe.png`.
+
+</details>
+
 [![Dragging a cloud window above a garden sends rain through the gap and makes flowers grow](docs/media/borrowed-rain.gif)](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/README.md)
 
 *Borrowed Rain, a level from [Between Windows](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/README.md). The game renderer supplies the sample desktop and title bars for this replay. In the game, each scene is a separate Mac window.*
@@ -22,22 +47,6 @@
 | A menu bar app for files and screenshots | [Droply](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/Droply) · [Drag and drop](#desktop-panels-and-file-transfer) · [OCR](#on-device-ocr) |
 | A puzzle with animated scenes | [OrbitPost](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Mochi Tide](https://github.com/KunPang1/RattleKit-demo/tree/main/games/MochiTide) |
 | A sandboxed app bundle | [Signing and packaging](#app-sandbox-and-distribution) |
-
-## Run the counter
-
-You need a graphical login session, Apple Command Line Tools and Python 3. No Swift, Rust compiler, WebView or SDL is required. Use [Open Rattle's macos-host branch](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos) at `87e28cb248b464167978c136681bb7fb07b39389`. Follow the linked instructions to prepare `build/rattle` and `build/libantt_facade.dylib`. Keep the standard library sources and macOS bootstrap scripts in the checkout.
-
-Set `OPEN_RATTLE_ROOT` to the built checkout root. The default is `$HOME/.local/share/open-rattle`. The first build caches the standard library.
-
-```sh
-git clone https://github.com/KunPang1/RattleKit.git
-cd RattleKit
-bin/build examples/hello/src/main.rt build/hello
-bin/app build/hello build/Hello.app local.rattlekit.hello
-open build/Hello.app
-```
-
-Click the button or press Space to increment the counter. Press Esc to quit. Run `bin/test` separately for the full suite. It builds a [drawing probe](tests/check.rt), captures its first frame in `build/probe.png` through AppKit and checks geometry, color handling, invalid window sizes and linked dependencies.
 
 ## Use RattleKit in another project
 

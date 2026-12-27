@@ -1,0 +1,24 @@
+#!/bin/bash
+# Create a small, editable project next to a RattleKit checkout.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ $# != 1 || ! $1 =~ ^[A-Za-z][A-Za-z0-9-]*$ ]]; then
+  echo "Usage: $0 MyApp  (start with a letter, then use letters, digits or hyphens)" >&2
+  exit 2
+fi
+mkdir "$1"
+mkdir "$1/src"
+sed "s/Window::new(\"RattleKit\"/Window::new(\"$1\"/" "$root/examples/hello/src/main.rt" > "$1/src/main.rt"
+echo '/build/' > "$1/.gitignore"
+# Resolve the kit relative to the project, even if both move to a new machine.
+relative=$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$1")
+{
+  echo '#!/bin/bash'
+  echo 'set -euo pipefail'
+  echo 'cd "$(dirname "$0")"'
+  printf 'kit=%q\n' "$relative"
+  echo 'exec "${RATTLEKIT:-$kit}/bin/run" "$PWD"'
+} > "$1/run"
+chmod +x "$1/run"
+echo "Created $1/src/main.rt. Edit it and run ./$1/run to rebuild."
+exec "$1/run"
