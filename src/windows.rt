@@ -1,6 +1,7 @@
 //! Independent AppKit canvases with stable indices and a shared point space.
 //! Run once on the main thread. Events are queued across the Objective-C ABI.
 use crate::canvas::{Canvas, render};
+use crate::desktop::{self, Host, MenuItem};
 use crate::objc::*;
 use crate::{Event, pt};
 use std::sync::Mutex;
@@ -12,6 +13,9 @@ unsafe extern "C" {
     fn rk_place_window(window: Id, bounds: Rect);
     fn rk_make_window(view: Id, title: Id, bounds: Rect, overlay: bool) -> Id;
     fn rk_free_window(window: Id);
+    fn rk_hide_on_close(window: Id, enable: bool);
+    fn rk_dismissed(window: Id) -> bool;
+    fn rk_overlay_spaces(window: Id, all: bool);
     fn rk_closed(window: Id) -> bool;
     fn CGContextClearRect(ctx: Id, r: Rect);
 }
@@ -56,6 +60,15 @@ pub enum Change {
 /// One model drives all windows on the main thread. The index into the
 /// initial setup vector identifies a window throughout its lifetime.
 pub trait MultiApp {
+    /// Return an SF Symbol to run as a menu bar accessory. Set once at launch.
+    /// Supply a nonempty status_menu with an explicit quit command.
+    fn status_symbol(&self) -> Option<&'static str> {
+        None
+    }
+    fn status_menu(&self) -> Vec<MenuItem> {
+        Vec::new()
+    }
+    fn menu_action(&mut self, _desk: &mut Desktop, _command: isize) {}
     fn setup(&mut self, visible: Rect) -> Vec<Spec>;
     fn event(&mut self, windows: &mut Desktop, id: usize, change: Change);
     /// Delivered on the main thread for windows that opted into accept_files.
@@ -207,6 +220,36 @@ impl Desktop {
         }
         true
     }
+    /// Convert the title-bar close button to an order-out. Programmatic
+    /// close() still retires the slot. Use focus() to reopen a hidden window.
+    pub fn hide_on_close(&mut self, id: usize, enable: bool) -> bool {
+        let s = &self.slots[id];
+        if s.closed || s.overlay {
+            return false;
+        }
+        unsafe {
+            rk_hide_on_close(s.win, enable);
+        }
+        true
+    }
+    pub fn request_close(&mut self, id: usize) {
+        let s = &self.slots[id];
+        if !s.closed && !s.overlay {
+            unsafe {
+                put(s.win, sel("performClose:\0"), NIL);
+            }
+        }
+    }
+    pub fn all_spaces(&mut self, id: usize, all: bool) -> bool {
+        let s = &self.slots[id];
+        if s.closed || !s.overlay {
+            return false;
+        }
+        unsafe {
+            rk_overlay_spaces(s.win, all);
+        }
+        true
+    }
     pub fn show(&mut self, id: usize, visible: bool) {
         let s = &mut self.slots[id];
         if s.closed || s.shown == visible {
@@ -228,6 +271,11 @@ impl Desktop {
         self.show(id, true);
         self.minimize(id, false);
         unsafe {
+            flag(
+                send(class("NSApplication\0"), sel("sharedApplication\0")),
+                sel("activateIgnoringOtherApps:\0"),
+                true,
+            );
             put(self.slots[id].win, sel("makeKeyAndOrderFront:\0"), NIL);
         }
     }
@@ -259,6 +307,7 @@ impl Desktop {
     }
 }
 static FRAMES: Mutex<Vec<Option<Canvas>>> = Mutex::new(Vec::new());
+static CONTEXT: Mutex<Option<(usize, Point)>> = Mutex::new(None);
 static INPUT: Mutex<Vec<(usize, Change)>> = Mutex::new(Vec::new());
 fn index(view: Id) -> usize {
     unsafe { get_int(view, sel("tag\0")) as usize }
@@ -308,6 +357,10 @@ extern "C" fn input(view: Id, action: Sel, e: Id) {
                 get_point(e, sel("locationInWindow\0")),
                 NIL,
             );
+            if action == sel("rightMouseDown:\0") {
+                *CONTEXT.lock().unwrap() = Some((index(view), p));
+                return;
+            }
             if action == sel("mouseDown:\0") {
                 Event::Down(p)
             } else if action == sel("mouseUp:\0") {
@@ -365,12 +418,14 @@ fn register() -> Id {
         for name in ["isFlipped\0", "acceptsFirstResponder\0"] {
             ok &= add_flag(cls, sel(name), yes, "B@:\0".as_ptr());
         }
+        ok &= add_one(cls, sel("rkMenu:\0"), desktop::menu_command, "v@:@\0".as_ptr());
         ok &= add_mask(cls, sel("draggingEntered:\0"), entered, "Q@:@\0".as_ptr());
         ok &= add_one(cls, sel("draggingExited:\0"), exited, "v@:@\0".as_ptr());
         ok &= add_bool(cls, sel("performDragOperation:\0"), dropped, "B@:@\0".as_ptr());
         ok &= add_bool(cls, sel("acceptsFirstMouse:\0"), first, "B@:@\0".as_ptr());
         for name in [
             "mouseDown:\0",
+            "rightMouseDown:\0",
             "mouseDragged:\0",
             "mouseUp:\0",
             "mouseMoved:\0",
@@ -444,6 +499,9 @@ impl Desktop {
                     changes.push((i, Change::Closed));
                     continue;
                 }
+                if !s.overlay && rk_dismissed(s.win) {
+                    s.shown = false;
+                }
                 let mini = get_flag(s.win, sel("isMiniaturized\0"));
                 if s.mini != mini {
                     s.mini = mini;
@@ -462,7 +520,7 @@ impl Desktop {
         changes
     }
 }
-fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop) {
+fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop, mut status: Option<&mut Host>) {
     let clock = Instant::now();
     let mode = string("kCFRunLoopDefaultMode");
     let mut next = 0.0;
@@ -472,7 +530,17 @@ fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop) {
             let changes = desk.changes();
             let now = clock.elapsed().as_nanos() as f64 / 1000000000.0;
             let drops = std::mem::take(&mut *DROPS.lock().unwrap());
-            if !changes.is_empty() || !drops.is_empty() || now >= next {
+            let commands = desktop::commands();
+            let context = CONTEXT.lock().unwrap().take();
+            if !commands.is_empty()
+                || context.is_some()
+                || !changes.is_empty()
+                || !drops.is_empty()
+                || now >= next
+            {
+                for id in commands {
+                    state.menu_action(desk, id);
+                }
                 for (id, drop) in drops {
                     if desk.slots[id].closed {
                         continue;
@@ -485,11 +553,25 @@ fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop) {
                 for (id, event) in changes {
                     state.event(desk, id, event);
                 }
-                if !desk.slots.iter().any(|s| !s.closed && !s.overlay) || state.finished() {
+                if !desk
+                    .slots
+                    .iter()
+                    .any(|s| !s.closed && (!s.overlay || status.is_some()))
+                    || state.finished()
+                {
                     objc_autoreleasePoolPop(pool);
                     break;
                 }
                 state.tick(desk, now);
+                if let Some(host) = status.as_deref_mut() {
+                    let mut idx = 0;
+                    if let Some((id, p)) = context {
+                        idx = id;
+                        desktop::popup_status_menu(p);
+                    }
+                    let s = &desk.slots[idx];
+                    host.sync_menu(s.view, state.status_menu(), s.bounds.size);
+                }
                 for (i, s) in desk.slots.iter().enumerate() {
                     if !desk.visible(i) || !valid(s.bounds.size) {
                         continue;
@@ -531,7 +613,12 @@ pub fn run<A: MultiApp>(title: &str, state: &mut A) -> u8 {
         }
         let pool = objc_autoreleasePoolPush();
         let app = send(class("NSApplication\0"), sel("sharedApplication\0"));
-        policy(app, sel("setActivationPolicy:\0"), 0);
+        let symbol = state.status_symbol();
+        policy(
+            app,
+            sel("setActivationPolicy:\0"),
+            if symbol.is_some() { 1 } else { 0 },
+        );
         crate::window::menu(app, title);
         void(app, sel("finishLaunching\0"));
         let cls = register();
@@ -551,10 +638,17 @@ pub fn run<A: MultiApp>(title: &str, state: &mut A) -> u8 {
                 }
             }
             if status == 0 {
-                if let Some(id) = desk.slots.iter().position(|s| s.shown && !s.overlay) {
+                if let Some(symbol) = symbol {
+                    if state.status_menu().is_empty() {
+                        status = 2;
+                    } else {
+                        let mut host = Host::status(symbol, title, NIL);
+                        pump(app, state, &mut desk, Some(&mut host));
+                        host.close();
+                    }
+                } else if let Some(id) = desk.slots.iter().position(|s| s.shown && !s.overlay) {
                     desk.focus(id);
-                    flag(app, sel("activateIgnoringOtherApps:\0"), true);
-                    pump(app, state, &mut desk);
+                    pump(app, state, &mut desk, None);
                 } else {
                     status = 2;
                 }

@@ -1,0 +1,79 @@
+#![dialect(Rust)]
+use rattlekit::{
+    Canvas, Rect,
+    desktop::MenuItem,
+    pt, rect,
+    windows::{self, Change, Desktop, MultiApp, Spec},
+};
+struct Agent {
+    step: usize,
+    after: f64,
+}
+impl MultiApp for Agent {
+    fn status_symbol(&self) -> Option<&'static str> {
+        Some("pawprint.fill")
+    }
+    fn status_menu(&self) -> Vec<MenuItem> {
+        vec![MenuItem::action(1, "Finish test", true)]
+    }
+    fn menu_action(&mut self, _: &mut Desktop, _: isize) {
+        self.step = 5;
+    }
+    fn setup(&mut self, a: Rect) -> Vec<Spec> {
+        let p = a.center();
+        let mut s = Spec::new("Inspector", rect(p.x, p.y, 220.0, 140.0));
+        s.visible = false;
+        vec![s, Spec::overlay(rect(p.x - 68.0, p.y, 60.0, 60.0))]
+    }
+    fn event(&mut self, _: &mut Desktop, _: usize, e: Change) {
+        if let Change::Closed = e {
+            panic!("Close must hide")
+        }
+    }
+    fn tick(&mut self, d: &mut Desktop, t: f64) {
+        if t < self.after {
+            return;
+        }
+        assert!(t < 9.0);
+        match self.step {
+            0 => {
+                assert!(!d.visible(0));
+                assert!(d.hide_on_close(0, true));
+                assert!(d.interactive_overlay(1, true));
+                assert!(d.all_spaces(1, true));
+                d.show(1, true);
+            }
+            1 => {
+                assert!(!d.visible(0) && d.visible(1));
+                d.focus(0);
+            }
+            2 => {
+                assert!(d.visible(0));
+                d.request_close(0);
+            }
+            3 => {
+                assert!(!d.visible(0) && d.visible(1));
+                d.focus(0);
+            }
+            4 => {
+                assert!(d.visible(0));
+            }
+            _ => {}
+        }
+        self.step += 1;
+        self.after = t + 0.24;
+    }
+    fn draw(&self, _: &Desktop, _: usize, c: &mut Canvas) {
+        c.disk(pt(28.0, 28.0), 19.0, 0x487577);
+    }
+    fn finished(&self) -> bool {
+        self.step >= 5
+    }
+}
+fn main() -> u8 {
+    let mut agent = Agent { step: 0, after: 0.0 };
+    let result = windows::run("Resident test", &mut agent);
+    assert!(result == 0 && agent.step == 5);
+    println!("Accessory launch, floating canvas, close to hide and reopen passed");
+    result
+}

@@ -48,3 +48,6 @@ bin/build tests/activity.rt build/activity
 build/activity
 bin/build tests/windows.rt build/windows
 build/windows
+
+bin/build tests/resident.rt build/resident
+build/resident

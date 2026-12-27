@@ -4,8 +4,17 @@
 
 @interface RKStageWindow : NSWindow <NSWindowDelegate>
 @property BOOL closed;
+@property BOOL hideOnClose;
+@property BOOL dismissed;
 @end
 @implementation RKStageWindow
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    if (!self.hideOnClose)
+        return YES;
+    [self orderOut:nil];
+    self.dismissed = YES;
+    return NO;
+}
 - (void)windowWillClose:(NSNotification *)notification {
     self.closed = YES;
 }
@@ -14,6 +23,33 @@
 }
 @end
 
+// Nonactivating overlays let a companion respond without taking keyboard
+// focus away from the user's editor. Ordinary windows remain NSWindows.
+@interface RKFloatingCanvas : NSPanel <NSWindowDelegate>
+@property BOOL closed;
+@end
+@implementation RKFloatingCanvas
+- (BOOL)canBecomeKeyWindow {
+    return NO;
+}
+- (void)windowWillClose:(NSNotification *)notification {
+    self.closed = YES;
+}
+@end
+
+void rk_hide_on_close(RKStageWindow *window, BOOL enabled) { window.hideOnClose = enabled; }
+BOOL rk_dismissed(RKStageWindow *window) {
+    if (!window.dismissed)
+        return NO;
+    window.dismissed = NO;
+    return YES;
+}
+void rk_overlay_spaces(NSWindow *window, BOOL all) {
+    window.collectionBehavior =
+        all ? (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
+               NSWindowCollectionBehaviorIgnoresCycle)
+            : NSWindowCollectionBehaviorFullScreenNone;
+}
 static NSRect flip(NSRect rect) {
     rect.origin.y = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(rect);
     return rect;
@@ -34,13 +70,14 @@ void rk_place_window(NSWindow *window, NSRect bounds) {
 }
 BOOL rk_closed(RKStageWindow *window) { return window.closed; }
 void *rk_make_window(NSView *view, NSString *title, NSRect bounds, BOOL overlay) {
-    NSWindowStyleMask mask = overlay ? NSWindowStyleMaskBorderless
+    NSWindowStyleMask mask = overlay ? (NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                                      : NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                            NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    RKStageWindow *window = [[RKStageWindow alloc] initWithContentRect:flip(bounds)
-                                                             styleMask:mask
-                                                               backing:NSBackingStoreBuffered
-                                                                 defer:NO];
+    Class cls = overlay ? RKFloatingCanvas.class : RKStageWindow.class;
+    NSWindow<NSWindowDelegate> *window = [[cls alloc] initWithContentRect:flip(bounds)
+                                                                styleMask:mask
+                                                                  backing:NSBackingStoreBuffered
+                                                                    defer:NO];
     if (!window)
         return NULL;
     window.releasedWhenClosed = NO;

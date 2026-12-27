@@ -516,7 +516,7 @@ static POPUP: Mutex<Option<Point>> = Mutex::new(None);
 pub fn popup_status_menu(at: Point) {
     *POPUP.lock().unwrap() = Some(at);
 }
-extern "C" fn menu_command(_: Id, _: Sel, sender: Id) {
+pub(crate) extern "C" fn menu_command(_: Id, _: Sel, sender: Id) {
     let id = unsafe { get_int(sender, sel("tag\0")) };
     COMMANDS.lock().unwrap().push(id);
 }
@@ -744,6 +744,38 @@ fn panel_position(win: Id, screen: Rect) {
     }
 }
 impl Host {
+    pub(crate) fn status(symbol: &str, title: &str, view: Id) -> Self {
+        unsafe {
+            let bar = send(class("NSStatusBar\0"), sel("systemStatusBar\0"));
+            let item = send_real(bar, sel("statusItemWithLength:\0"), -1.0);
+            send(item, sel("retain\0"));
+            let button = send(item, sel("button\0"));
+            let image = pair(
+                class("NSImage\0"),
+                sel("imageWithSystemSymbolName:accessibilityDescription:\0"),
+                string(symbol),
+                string(title),
+            );
+            if image.is_null() {
+                put(button, sel("setTitle:\0"), string(title));
+            } else {
+                put(button, sel("setImage:\0"), image);
+            }
+            put(button, sel("setToolTip:\0"), string(title));
+            if !view.is_null() {
+                put(button, sel("setTarget:\0"), view);
+                put(button, sel("setAction:\0"), sel("togglePanel:\0") as Id);
+            }
+            Self {
+                item,
+                handler: NIL,
+                key: NIL,
+                shortcuts: Vec::new(),
+                edge: false,
+                items: Vec::new(),
+            }
+        }
+    }
     pub(crate) fn new(opt: &Panel, window: Id, view: Id, title: &str, frame: Rect, screen: Rect) -> Self {
         unsafe {
             number(window, sel("setLevel:\0"), 3);
@@ -781,32 +813,7 @@ impl Host {
             }
             void(glass, sel("release\0"));
             panel_position(window, screen);
-            let bar = send(class("NSStatusBar\0"), sel("systemStatusBar\0"));
-            let item = send_real(bar, sel("statusItemWithLength:\0"), -1.0);
-            send(item, sel("retain\0"));
-            let button = send(item, sel("button\0"));
-            let image = pair(
-                class("NSImage\0"),
-                sel("imageWithSystemSymbolName:accessibilityDescription:\0"),
-                string(&opt.symbol),
-                string(title),
-            );
-            if image.is_null() {
-                put(button, sel("setTitle:\0"), string(title));
-            } else {
-                put(button, sel("setImage:\0"), image);
-            }
-            put(button, sel("setToolTip:\0"), string(title));
-            put(button, sel("setTarget:\0"), view);
-            put(button, sel("setAction:\0"), sel("togglePanel:\0") as Id);
-            let mut host = Self {
-                item,
-                handler: NIL,
-                key: NIL,
-                shortcuts: Vec::new(),
-                edge: false,
-                items: Vec::new(),
-            };
+            let mut host = Self::status(&opt.symbol, title, view);
             if let Some(code) = opt.hot_key {
                 let desc = Pair {
                     class: 0x6b657962,
