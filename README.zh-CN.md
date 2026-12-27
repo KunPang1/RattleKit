@@ -4,7 +4,7 @@
 
 **用 [Open Rattle](https://github.com/openrattleorg/rattle) 编写原生 macOS 应用和游戏。** 用 Core Graphics 绘图，用 AppKit 处理输入，还能为每个窗口分配独立画布。适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。
 
-[跑通第一个窗口](#跑通第一个窗口) · [查看接口](#窗口和事件) · [下载游戏](https://github.com/KunPang1/RattleKit-demo/blob/main/README.zh-CN.md#下载) · [MIT 许可](LICENSE)
+[跑通第一个窗口](#跑通第一个窗口) · [查看接口](#窗口和事件) · [下载示例](https://github.com/KunPang1/RattleKit-demo/blob/main/README.zh-CN.md#下载) · [MIT 许可](LICENSE)
 
 ## 跑通第一个窗口
 
@@ -37,13 +37,14 @@ RattleKit/bin/new HelloMac
 
 ## 雨怎么从一扇窗落到另一扇窗
 
-1. [创建窗口](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/main.rt#L441-L465)。游戏实现 [`MultiApp`](src/windows.rt#L57-L68)，玩家拖动窗口时，`Change::Frame` 会传来新的位置和尺寸。
+1. [创建窗口](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/main.rt#L441-L465)。游戏实现 [`MultiApp`](src/windows.rt#L77-L102)，玩家拖动窗口时，`Change::Frame` 会传来新的位置和尺寸。
 2. [判断能否下雨](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/world.rt#L113-L123)。当雨窗位于旱园上方，两窗中心对齐、间距合适时，花园就能接到雨水。
 3. [画出跨窗雨滴](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/art.rt#L660-L705)。一层[透明画布](#多窗口)在两窗之间绘制雨滴，鼠标点击仍能穿透。
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 第一个带按钮的窗口 | [计数器源码](examples/hello/src/main.rt) · [画布绘制](#画布) |
+| 可交互的桌面伙伴 | [另一个我](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/AnotherMe/README.zh-CN.md) · [下载 Apple 芯片版 ZIP](https://github.com/KunPang1/RattleKit-demo/releases/download/anotherme-v1.0.0/AnotherMe-1.0.0-macOS-arm64.zip) · [窗口与手势](src/windows.rt) |
 | 处理文件和截图的菜单栏工具 | [Droply](https://github.com/KunPang1/RattleKit-demo/blob/main/apps/Droply/README.zh-CN.md) · [文件拖放](#桌面面板和文件传递) · [文字识别](#本机文字识别) |
 | 带动画的益智游戏 | [星际邮差](https://github.com/KunPang1/RattleKit-demo/blob/main/games/OrbitPost/README.zh-CN.md) · [麻薯潮汐](https://github.com/KunPang1/RattleKit-demo/blob/main/games/MochiTide/README.zh-CN.md) |
 | 带沙盒的应用包 | [签名与打包](#沙盒与商店打包) |

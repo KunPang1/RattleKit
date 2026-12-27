@@ -4,7 +4,7 @@
 
 **Build native macOS apps and games in [Open Rattle](https://github.com/openrattleorg/rattle).** Draw with Core Graphics, handle AppKit events and give each window its own canvas. Runs on Apple Silicon with macOS 15 or later.
 
-[Run the counter](#run-the-counter) · [Explore the API](#windows-and-events) · [Download the games](https://github.com/KunPang1/RattleKit-demo#downloads) · [MIT license](LICENSE)
+[Run the counter](#run-the-counter) · [Explore the API](#windows-and-events) · [Download demos](https://github.com/KunPang1/RattleKit-demo#downloads) · [MIT license](LICENSE)
 
 ## Run the counter
 
@@ -37,13 +37,14 @@ The first build downloads the [ARM64 toolchain](https://github.com/KunPang1/Ratt
 
 ## How the rain crosses windows
 
-1. [Set up the windows](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/main.rt#L441-L465). The game implements [`MultiApp`](src/windows.rt#L57-L68). When a player drags a window, `Change::Frame` gives the game its new bounds.
+1. [Set up the windows](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/main.rt#L441-L465). The game implements [`MultiApp`](src/windows.rt#L77-L102). When a player drags a window, `Change::Frame` gives the game its new bounds.
 2. [Compare the frames](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/world.rt#L113-L123). Rain falls when the cloud is above the garden, the centers line up and the gap is small enough.
 3. [Draw across the gap](https://github.com/KunPang1/RattleKit-demo/blob/main/games/BetweenWindows/src/art.rt#L660-L705). A transparent [overlay](#multiple-windows) draws the falling drops and lets clicks pass through.
 
 | What to build | Start here |
 | --- | --- |
 | A first window with a button | [Counter source](examples/hello/src/main.rt) · [Canvas drawing](#canvas) |
+| An interactive desktop companion | [Another Me](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/AnotherMe) · [Download ZIP for Apple Silicon](https://github.com/KunPang1/RattleKit-demo/releases/download/anotherme-v1.0.0/AnotherMe-1.0.0-macOS-arm64.zip) · [Windows and gestures](src/windows.rt) |
 | A menu bar app for files and screenshots | [Droply](https://github.com/KunPang1/RattleKit-demo/tree/main/apps/Droply) · [Drag and drop](#desktop-panels-and-file-transfer) · [OCR](#on-device-ocr) |
 | A puzzle with animated scenes | [OrbitPost](https://github.com/KunPang1/RattleKit-demo/tree/main/games/OrbitPost) · [Mochi Tide](https://github.com/KunPang1/RattleKit-demo/tree/main/games/MochiTide) |
 | A sandboxed app bundle | [Signing and packaging](#app-sandbox-and-distribution) |
