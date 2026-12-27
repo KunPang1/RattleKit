@@ -24,6 +24,7 @@ fn rgba(c: Color) -> [f64; 4] {
 
 enum Op {
     Icon(Rect, String),
+    Tile(Rect, String, u32, u32, u32, u32),
     Thumbnail(Rect, String),
     Symbol(Rect, String, Color),
     Box(Rect, f64, Color, f64),
@@ -69,6 +70,14 @@ impl Canvas {
     }
     pub fn symbol(&mut self, area: Rect, name: &str, color: Color) {
         self.ops.push(Op::Symbol(area, name.to_string(), color));
+    }
+    /// Draw a zero-based cell from an immutable sheet. Origin is upper left.
+    /// Fit the frame to the destination and align its feet to the bottom.
+    pub fn sprite(&mut self, area: Rect, path: &str, cols: u32, rows: u32, col: u32, row: u32) {
+        if col < cols && row < rows && area.size.w > 0.0 && area.size.h > 0.0 && !path.contains('\0') {
+            self.ops
+                .push(Op::Tile(area, path.to_string(), cols, rows, col, row));
+        }
     }
     pub fn file_icon(&mut self, area: Rect, path: &str) {
         self.ops.push(Op::Icon(area, path.to_string()));
@@ -334,6 +343,12 @@ pub(crate) fn render(scene: &Canvas, bounds: Rect) {
                     );
                     let img = send_id(base, sel("imageWithSymbolConfiguration:\0"), config);
                     draw_fitted(img, *r);
+                }
+                Op::Tile(r, path, cols, rows, col, row) => {
+                    unsafe extern "C" {
+                        fn rk_draw_tile(path: Id, area: Rect, cols: u32, rows: u32, col: u32, row: u32);
+                    }
+                    rk_draw_tile(string(path), *r, *cols, *rows, *col, *row);
                 }
                 Op::Icon(r, path) => draw_fitted(crate::desktop::icon(path), *r),
                 Op::Thumbnail(r, path) => {

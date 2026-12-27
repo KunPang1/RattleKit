@@ -21,6 +21,15 @@ fn main() -> u8 {
     assert!(!files::thumbnail_png(&path, &pic, 256));
     assert!(files::thumbnail_png("build/probe.png", &pic, 256));
     assert!(!files::thumbnail_png(&pic, &pic, 256));
+    let sheet = format!("{}/spritesheet.png", root);
+    let copy = format!("{}/stored.png", root);
+    std::fs::copy("build/probe.png", &sheet).unwrap();
+    let zip = files::export(&[sheet.clone()], &root, &files::Export::Zip("sprite".to_string())).unwrap();
+    assert!(files::import_sheet(&zip, &copy, 8, 9, true).is_none());
+    assert_eq!(files::import_sheet(&zip, &copy, 640, 320, false), Some(true));
+    assert!(files::import_sheet(&zip, &copy, 640, 320, false).is_none());
+    std::fs::remove_file(&copy).unwrap();
+    assert_eq!(files::import_sheet(&sheet, &copy, 8, 9, true), Some(false));
     std::fs::remove_dir_all(root).unwrap();
     println!("Clock, idle timer, atomic save and PNG thumbnail passed");
     0

@@ -190,6 +190,9 @@ if let Some(dir) = sandbox::application_support("MyApp") {
 | push、clip、pop | 平移、顺时针弧度旋转、缩放、矩形或椭圆裁剪。每次 push 或裁剪对应一次 pop |
 | clip_round(area, radius)、clip_polygon(points) | 圆角矩形和闭合多边形裁剪。多边形至少传入三个顶点 |
 
+- `files::import_sheet(source, new_png, width, height, allow_still)` 接受 PNG、WebP、包含 `spritesheet.webp` 或 `spritesheet.png` 的文件夹，或包含一张这类动作图的 ZIP。读取上限为 32 MiB，不按压缩包内的路径解压文件。尺寸匹配时返回 `Some(true)`，允许单图且导入为静态图时返回 `Some(false)`（最长边 512 像素），失败时返回 `None`。
+- `Canvas::sprite(area, path, columns, rows, column, row)` 从均匀网格中取出一帧，等比缩放并底部对齐。行列索引从左上角的 0 开始。缓存以路径为键，每张新图需使用新路径。
+
 ## 桌面面板和文件传递
 
 [最小托盘示例](examples/shelf/src/main.rt) 可以接收 Finder 文件并拖出。执行 `bin/build examples/shelf/src/main.rt build/shelf` 后运行 `build/shelf`。[桌面模块](src/desktop.rt) 封装 AppKit 与 Carbon。界面调用请放在主线程，每个进程选择 `run` 或 `run_panel` 运行一次。

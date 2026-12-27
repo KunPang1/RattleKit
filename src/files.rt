@@ -209,3 +209,37 @@ pub fn thumbnail_png(source: &str, destination: &str, max_pixels: u32) -> bool {
         && !std::path::Path::new(destination).exists()
         && crate::desktop::convert_image(source, destination, false, max_pixels, 100)
 }
+
+/// Normalize a PNG/WebP atlas to a new PNG path. A folder or ZIP must
+/// contain spritesheet.webp or spritesheet.png with the exact dimensions.
+/// A direct image may fall back to a still if allowed. Some(true) is an atlas.
+pub fn import_sheet(
+    source: &str,
+    destination: &str,
+    width: u32,
+    height: u32,
+    allow_still: bool,
+) -> Option<bool> {
+    unsafe extern "C" {
+        fn rk_import_sheet(src: Id, dst: Id, w: u32, h: u32, still: bool) -> i32;
+    }
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 4096
+        || source.contains('\0')
+        || destination.contains('\0')
+    {
+        return None;
+    }
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let n = rk_import_sheet(string(source), string(destination), width, height, allow_still);
+        objc_autoreleasePoolPop(pool);
+        match n {
+            2 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
+}

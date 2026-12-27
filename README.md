@@ -190,6 +190,9 @@ Each call to `draw` records a complete frame in [Canvas](src/canvas.rt). AppKit 
 | `push`, `clip`, `pop` | Translate, rotate clockwise in radians, scale or clip to a rectangle or ellipse. Pair each push or clip with one pop. |
 | `clip_round(area, radius)`, `clip_polygon(points)` | Clip to a rounded rectangle or a closed polygon. Supply at least three vertices for a polygon. |
 
+- `files::import_sheet(source, new_png, width, height, allow_still)` accepts PNG or WebP, a directory containing `spritesheet.webp` or `spritesheet.png`, or a ZIP containing one such sheet. It reads up to 32 MiB without extracting archive paths. Returns `Some(true)` for the requested dimensions, `Some(false)` for an allowed standalone still (scaled to at most 512 px), and `None` on failure.
+- `Canvas::sprite(area, path, columns, rows, column, row)` draws a bottom-aligned frame from a regular grid. Index from zero at the top left. The cache uses immutable paths, so give each new sheet a new path.
+
 ## Desktop panels and file transfer
 
 The [shelf example](examples/shelf/src/main.rt) accepts Finder file URLs and lets you drag them back out. Build it with `bin/build examples/shelf/src/main.rt build/shelf` and run `build/shelf`. The [desktop module](src/desktop.rt) wraps AppKit and Carbon. Keep UI calls on the main thread. Choose either `run` or `run_panel` once per process.
