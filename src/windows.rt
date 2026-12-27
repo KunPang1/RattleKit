@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 unsafe extern "C" {
     fn rk_visible_area() -> Rect;
+    fn rk_visible_area_at(point: Point) -> Rect;
     fn rk_window_bounds(window: Id) -> Rect;
     fn rk_place_window(window: Id, bounds: Rect);
     fn rk_make_window(view: Id, title: Id, bounds: Rect, overlay: bool) -> Id;
@@ -57,6 +58,9 @@ pub enum Change {
 pub trait MultiApp {
     fn setup(&mut self, visible: Rect) -> Vec<Spec>;
     fn event(&mut self, windows: &mut Desktop, id: usize, change: Change);
+    /// Delivered on the main thread for windows that opted into accept_files.
+    fn files(&mut self, _windows: &mut Desktop, _id: usize, _paths: Vec<String>) {}
+    fn file_hover(&mut self, _windows: &mut Desktop, _id: usize, _over: bool) {}
     fn tick(&mut self, windows: &mut Desktop, seconds: f64);
     fn draw(&self, windows: &Desktop, id: usize, canvas: &mut Canvas);
     fn finished(&self) -> bool {
@@ -103,6 +107,10 @@ impl Desktop {
     /// Usable bounds of the current main screen, in global desktop points.
     pub fn visible_area(&self) -> Rect {
         unsafe { rk_visible_area() }
+    }
+    /// Usable display bounds at a global point, falling back to the main display.
+    pub fn visible_area_at(&self, point: Point) -> Rect {
+        unsafe { rk_visible_area_at(point) }
     }
     /// Content rectangle, excluding title bar. The primary screen's top
     /// left is (0, 0). Other displays can have negative coordinates.
@@ -165,6 +173,37 @@ impl Desktop {
         unsafe {
             rk_place_window(s.win, r);
             s.bounds = rk_window_bounds(s.win);
+        }
+        true
+    }
+    /// Opt into Finder file URL drops. No clipboard polling.
+    pub fn accept_files(&mut self, id: usize, accept: bool) -> bool {
+        let s = &self.slots[id];
+        if s.closed {
+            return false;
+        }
+        if accept {
+            crate::desktop::accept(s.view);
+        } else {
+            unsafe {
+                void(s.view, sel("unregisterDraggedTypes\0"));
+            }
+        }
+        true
+    }
+    /// Switch an overlay between a persistent interactive floating window
+    /// and the default click-through mode that hides on deactivation.
+    pub fn interactive_overlay(&mut self, id: usize, enabled: bool) -> bool {
+        let s = &self.slots[id];
+        if s.closed || !s.overlay {
+            return false;
+        }
+        unsafe {
+            flag(s.win, sel("setIgnoresMouseEvents:\0"), !enabled);
+            flag(s.win, sel("setHidesOnDeactivate:\0"), !enabled);
+            if enabled {
+                put(s.win, sel("makeFirstResponder:\0"), s.view);
+            }
         }
         true
     }
@@ -283,6 +322,34 @@ extern "C" fn input(view: Id, action: Sel, e: Id) {
         INPUT.lock().unwrap().push((id, Change::Input(event)));
     }
 }
+enum DropEvent {
+    Hover(bool),
+    Files(Vec<String>),
+}
+static DROPS: Mutex<Vec<(usize, DropEvent)>> = Mutex::new(Vec::new());
+extern "C" fn entered(view: Id, _: Sel, sender: Id) -> usize {
+    unsafe {
+        if send(sender, sel("draggingSource\0")) == view
+            || get_int(sender, sel("draggingSourceOperationMask\0")) & 1 == 0
+        {
+            return 0;
+        }
+    }
+    DROPS.lock().unwrap().push((index(view), DropEvent::Hover(true)));
+    1
+}
+extern "C" fn exited(view: Id, _: Sel, _: Id) {
+    DROPS.lock().unwrap().push((index(view), DropEvent::Hover(false)));
+}
+extern "C" fn dropped(view: Id, action: Sel, sender: Id) -> bool {
+    exited(view, action, sender);
+    let paths = crate::desktop::read_files(unsafe { send(sender, sel("draggingPasteboard\0")) });
+    if paths.is_empty() {
+        return false;
+    }
+    DROPS.lock().unwrap().push((index(view), DropEvent::Files(paths)));
+    true
+}
 fn register() -> Id {
     let cls = subclass("NSControl\0", "RKMultiCanvas_01\0");
     if cls.is_null() {
@@ -298,6 +365,9 @@ fn register() -> Id {
         for name in ["isFlipped\0", "acceptsFirstResponder\0"] {
             ok &= add_flag(cls, sel(name), yes, "B@:\0".as_ptr());
         }
+        ok &= add_mask(cls, sel("draggingEntered:\0"), entered, "Q@:@\0".as_ptr());
+        ok &= add_one(cls, sel("draggingExited:\0"), exited, "v@:@\0".as_ptr());
+        ok &= add_bool(cls, sel("performDragOperation:\0"), dropped, "B@:@\0".as_ptr());
         ok &= add_bool(cls, sel("acceptsFirstMouse:\0"), first, "B@:@\0".as_ptr());
         for name in [
             "mouseDown:\0",
@@ -401,7 +471,17 @@ fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop) {
             let pool = objc_autoreleasePoolPush();
             let changes = desk.changes();
             let now = clock.elapsed().as_nanos() as f64 / 1000000000.0;
-            if !changes.is_empty() || now >= next {
+            let drops = std::mem::take(&mut *DROPS.lock().unwrap());
+            if !changes.is_empty() || !drops.is_empty() || now >= next {
+                for (id, drop) in drops {
+                    if desk.slots[id].closed {
+                        continue;
+                    }
+                    match drop {
+                        DropEvent::Hover(over) => state.file_hover(desk, id, over),
+                        DropEvent::Files(paths) => state.files(desk, id, paths),
+                    }
+                }
                 for (id, event) in changes {
                     state.event(desk, id, event);
                 }
@@ -485,6 +565,7 @@ pub fn run<A: MultiApp>(title: &str, state: &mut A) -> u8 {
         }
         FRAMES.lock().unwrap().clear();
         INPUT.lock().unwrap().clear();
+        DROPS.lock().unwrap().clear();
         objc_autoreleasePoolPop(pool);
         status
     }

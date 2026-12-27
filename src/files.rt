@@ -200,3 +200,12 @@ fn stage(paths: &[String], dir: &str, tmp: &str, target: &str, job: &Export) -> 
     }
     Ok(dest)
 }
+
+/// Render the first frame as a bounded PNG, applying image orientation.
+/// Provide a new destination path in a writable folder.
+pub fn thumbnail_png(source: &str, destination: &str, max_pixels: u32) -> bool {
+    (1..=4096).contains(&max_pixels)
+        && source != destination
+        && !std::path::Path::new(destination).exists()
+        && crate::desktop::convert_image(source, destination, false, max_pixels, 100)
+}

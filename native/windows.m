@@ -19,6 +19,13 @@ static NSRect flip(NSRect rect) {
     return rect;
 }
 NSRect rk_visible_area(void) { return flip(NSScreen.mainScreen.visibleFrame); }
+NSRect rk_visible_area_at(NSPoint point) {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(point, flip(screen.frame)))
+            return flip(screen.visibleFrame);
+    }
+    return rk_visible_area();
+}
 NSRect rk_window_bounds(NSWindow *window) {
     return flip([window convertRectToScreen:window.contentView.bounds]);
 }

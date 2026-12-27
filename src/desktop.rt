@@ -51,7 +51,7 @@ fn urls(list: Id) -> Vec<String> {
 fn board() -> Id {
     unsafe { send(class("NSPasteboard\0"), sel("generalPasteboard\0")) }
 }
-fn read_files(pb: Id) -> Vec<String> {
+pub(crate) fn read_files(pb: Id) -> Vec<String> {
     let kinds = array();
     append(kinds, class("NSURL\0"));
     unsafe { urls(pair(pb, sel("readObjectsForClasses:options:\0"), kinds, NIL)) }

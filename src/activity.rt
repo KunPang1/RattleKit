@@ -1,0 +1,55 @@
+//! On-demand samples. No listeners, input contents, window titles or history.
+use crate::objc::*;
+unsafe extern "C" {
+    fn rk_wall_seconds() -> i64;
+    fn rk_local_offset(seconds: i64) -> i64;
+    fn rk_idle_seconds() -> f64;
+    fn rk_frontmost_bundle() -> Id;
+}
+#[derive(Clone, Copy, Debug)]
+pub struct LocalTime {
+    pub unix: i64,
+    /// Local calendar days since 1970-01-01. For elapsed time use unix.
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+}
+pub fn local_time(unix: i64) -> LocalTime {
+    let offset = unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let v = rk_local_offset(unix);
+        objc_autoreleasePoolPop(pool);
+        v
+    };
+    let day = unix / 86400;
+    let local = unix % 86400 + offset;
+    let clock = (local % 86400 + 86400) % 86400;
+    LocalTime {
+        unix,
+        day: day + (local - clock) / 86400,
+        hour: clock / 3600,
+        minute: clock / 60 % 60,
+    }
+}
+pub fn now() -> LocalTime {
+    let unix = unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let v = rk_wall_seconds();
+        objc_autoreleasePoolPop(pool);
+        v
+    };
+    local_time(unix)
+}
+/// Seconds since the last input in the aggregate user session.
+pub fn idle_seconds() -> f64 {
+    unsafe { rk_idle_seconds() }
+}
+/// Sample only when needed. A missing bundle identifier is normal.
+pub fn frontmost_bundle() -> Option<String> {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let id = text_value(rk_frontmost_bundle());
+        objc_autoreleasePoolPop(pool);
+        if id.is_empty() { None } else { Some(id) }
+    }
+}

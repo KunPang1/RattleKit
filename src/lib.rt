@@ -1,6 +1,7 @@
 //! Native macOS canvas and auxiliary windows for Apple Silicon. See README for the event contract.
 #![dialect(Rust)]
 
+pub mod activity;
 mod canvas;
 pub mod desktop;
 pub mod files;

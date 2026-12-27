@@ -31,3 +31,17 @@ pub fn application_support(component: &str) -> Option<String> {
         if path.is_empty() { None } else { Some(path) }
     }
 }
+
+/// Replace a file atomically in an existing writable directory. This does
+/// not grant any file access or create parent directories.
+pub fn write_atomic(path: &str, bytes: &[u8]) -> bool {
+    unsafe extern "C" {
+        fn rk_atomic_write(path: Id, bytes: *const u8, size: usize) -> bool;
+    }
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let ok = rk_atomic_write(string(path), bytes.as_ptr(), bytes.len());
+        objc_autoreleasePoolPop(pool);
+        ok
+    }
+}

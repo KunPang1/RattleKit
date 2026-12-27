@@ -1,0 +1,22 @@
+#![dialect(Rust)]
+use rattlekit::{activity, files, sandbox};
+fn main() -> u8 {
+    let t = activity::now();
+    assert!(t.unix > 0 && t.hour >= 0 && t.hour < 24 && t.minute >= 0 && t.minute < 60);
+    assert_eq!(activity::local_time(t.unix).hour, t.hour);
+    let old = activity::local_time(-1);
+    assert!(old.hour >= 0 && old.hour < 24);
+    assert!(activity::idle_seconds() >= 0.0);
+    let root = sandbox::temporary_folder().unwrap();
+    let path = format!("{}/record.txt", root);
+    assert!(sandbox::write_atomic(&path, b"old"));
+    assert!(sandbox::write_atomic(&path, b"new"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    let pic = format!("{}/preview.png", root);
+    assert!(!files::thumbnail_png(&path, &pic, 256));
+    assert!(files::thumbnail_png("build/probe.png", &pic, 256));
+    assert!(!files::thumbnail_png(&pic, &pic, 256));
+    std::fs::remove_dir_all(root).unwrap();
+    println!("Clock, idle timer, atomic save and PNG thumbnail passed");
+    0
+}

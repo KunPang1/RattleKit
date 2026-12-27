@@ -121,6 +121,28 @@ let local = desktop.from_screen(1, screen);
 - `frame`、`place` 和 `visible_area` 使用桌面点坐标。主屏幕左上角为原点，Y 轴向下，可出现负坐标。窗口矩形不含标题栏。用 `limits` 修改尺寸约束，用 `set_title`、`show`、`focus`、`minimize` 和 `close` 管理窗口。
 - `Spec::overlay` 创建默认隐藏的透明浮层，鼠标点击会穿透，应用失去焦点时自动隐藏。调用 `show(id, true)` 显示。接口只管理应用自己的窗口，无需录屏和辅助功能权限。
 
+### 桌面伙伴与本地状态
+
+[活动接口](src/activity.rt) 只在调用时取样。读时钟不会查询前台应用或空闲时长。
+
+```rust
+use rattlekit::{activity, sandbox};
+
+let now = activity::now();
+let local = activity::local_time(now.unix);
+if let Some(dir) = sandbox::application_support("MyApp") {
+    let path = format!("{}/last-open", dir);
+    let saved = sandbox::write_atomic(&path, now.unix.to_string().as_bytes());
+}
+```
+
+- 用 `LocalTime.unix` 计算经过的秒数，`day`、`hour` 和 `minute` 表示本地日历时间。`activity::idle_seconds()` 返回距上次输入的秒数，`activity::frontmost_bundle()` 返回可选的前台应用标识。两个函数都不会注册监听或记录历史。建议先征得用户同意再采样，并只保留实际需要的数据。
+- 创建 `windows::Spec::overlay`，显示前调用 `desktop.interactive_overlay(id, true)`，透明画布就能接收鼠标事件，应用失焦时仍然可见。传入 `false` 恢复点击穿透。用 `desktop.visible_area_at(point)` 查询桌面坐标对应的屏幕可用范围。
+- 调用 `desktop.accept_files(id, true)` 接受 Finder 的文件拖入，实现 `MultiApp::file_hover` 和 `MultiApp::files`，按窗口接收悬停状态与路径。沙盒内可使用 `user-selected.read-only` 导入，在获得访问权期间复制所需内容。
+- `files::thumbnail_png(input, output, max_pixels)` 按图片朝向生成首帧 PNG，输出路径必须是新文件，最长边限制可指定为 1–4096 像素。`sandbox::write_atomic` 在已有可写目录内原子替换文件。
+
+参阅[多窗口测试](tests/windows.rt)和[时间与文件示例](tests/activity.rt)。
+
 ## 画布
 
 [Canvas](src/canvas.rt) 保存绘图命令。AppKit 重绘期间不持有对应用状态的借用。每次 draw 生成完整画面。

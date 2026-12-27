@@ -44,5 +44,7 @@ cd "$root"
 tests/package.sh
 tests/native.sh
 
+bin/build tests/activity.rt build/activity
+build/activity
 bin/build tests/windows.rt build/windows
 build/windows

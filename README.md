@@ -119,6 +119,28 @@ let local = desktop.from_screen(1, screen);
 - `frame`, `place` and `visible_area` use points from the primary screen's top left, with positive Y downward. Content frames exclude title bars. Coordinates may be negative. Use `limits` to update size constraints, `set_title`, `show`, `focus`, `minimize` and `close` to manage windows.
 - `Spec::overlay` creates a hidden, transparent canvas that floats above windows, passes clicks through and hides on deactivation. Call `show(id, true)` to reveal it. All operations target the app's own windows and need no screen capture or Accessibility permission.
 
+### Desktop companions and local state
+
+[Activity](src/activity.rt) exposes independent, on-demand samples. Calling the clock never queries the foreground app or idle timer.
+
+```rust
+use rattlekit::{activity, sandbox};
+
+let now = activity::now();
+let local = activity::local_time(now.unix);
+if let Some(dir) = sandbox::application_support("MyApp") {
+    let path = format!("{}/last-open", dir);
+    let saved = sandbox::write_atomic(&path, now.unix.to_string().as_bytes());
+}
+```
+
+- Use `LocalTime.unix` for elapsed seconds. `day`, `hour` and `minute` are local calendar values. `activity::idle_seconds()` reports elapsed time since input. `activity::frontmost_bundle()` returns an optional bundle identifier. Neither function registers listeners or stores history. Ask before sampling app activity and keep only the data your app actually needs.
+- Start with `windows::Spec::overlay`. Call `desktop.interactive_overlay(id, true)` before `show` to let the transparent canvas receive clicks and stay visible when another app has focus. Pass `false` to restore click-through behavior. `desktop.visible_area_at(point)` finds the usable display rectangle at a global point.
+- Call `desktop.accept_files(id, true)` to enable Finder drops. Implement `MultiApp::file_hover` and `MultiApp::files` to receive hover state and owned paths per window. In a sandbox use `user-selected.read-only` for import. Copy what you need during access.
+- `files::thumbnail_png(input, output, max_pixels)` writes an orientation-corrected first frame to a new path. The longest edge is capped at 1–4096 pixels as requested. `sandbox::write_atomic` replaces a file in an existing writable directory.
+
+See the [window test](tests/windows.rt) and [clock and file examples](tests/activity.rt).
+
 ## Canvas
 
 Each call to `draw` records a complete frame in [Canvas](src/canvas.rt). AppKit can replay the drawing commands without borrowing your application's state.
