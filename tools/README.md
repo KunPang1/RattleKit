@@ -14,6 +14,10 @@ bin/test
 
 Setup writes progress to stderr and the resulting checkout path to stdout. The default cache is `~/.local/share/rattlekit/source-<revision>`. The first run may take hours. Use a lower job count on memory-constrained machines. A failed build leaves the previous installation alone.
 
+### Stage 0 compatibility
+
+At this pin the macOS Python driver passes too few arguments to `import_crate` when naming a large crate like `core`. [The compatibility patch](macos-stage0.patch) follows [the same revision’s reference driver](https://github.com/openrattleorg/rattle/blob/87e28cb248b464167978c136681bb7fb07b39389/rattle/reference/stage0/stage0.sh#L136-L146). It resolves imports one round at a time and passes the rounds into `import_crate`. Setup applies it only for the AnTT bootstrap and reverses it before self-hosting. The compiler sources and proof rules stay unchanged.
+
 ## Explicit alternatives
 
 For an offline start, run `root=$(bin/setup --quick) && export OPEN_RATTLE_ROOT="$root"`. This checks the compiler SHA-256 and prints the selected path. It searches local source builds first, then `~/.local/share/open-rattle` and the previous `~/.local/share/rattlekit/open-rattle-87e28cb24-1` cache. Only use this if you trust those installations, including the scripts, facade and proof cache. A digest check on the executable alone cannot establish their provenance.

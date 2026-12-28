@@ -23,7 +23,7 @@ Already cloned the kit? Run `bin/run` inside it to try the [counter](examples/he
 
 ## Build from source and verify
 
-By default [bin/setup](bin/setup) fetches a pinned [Open Rattle revision](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos), builds AnTT with Cargo and uses AnTT to build the first compiler. The compiler then builds itself. Stages 3 and 4 must match byte for byte. The first bootstrap can take hours. Subsequent runs reuse the local build under `~/.local/share/rattlekit`.
+By default [bin/setup](bin/setup) fetches a pinned [Open Rattle revision](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos), builds AnTT with Cargo and uses AnTT to build the first compiler. A [small driver patch](tools/README.md#stage-0-compatibility) restores the upstream import rounds during stage 0. The compiler then builds itself. Stages 3 and 4 must match byte for byte. The first bootstrap can take hours. Subsequent runs reuse the local build under `~/.local/share/rattlekit`.
 
 ```sh
 cd RattleKit

@@ -23,7 +23,7 @@ RattleKit/bin/new HelloMac
 
 ## 从源码构建和验证
 
-默认情况下，[bin/setup](bin/setup) 从 GitHub 获取固定的 [Open Rattle 源码](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，用 Cargo 构建 AnTT，再用 AnTT 生成第一阶段的编译器。随后编译器会编译自身，第三、四阶段的二进制必须逐字节一致。首次构建可能需要数小时。后续构建复用 `~/.local/share/rattlekit` 下的本地结果。
+默认情况下，[bin/setup](bin/setup) 从 GitHub 获取固定的 [Open Rattle 源码](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，用 Cargo 构建 AnTT，再用 AnTT 生成第一阶段的编译器。第零阶段使用一份[引导脚本补丁](tools/README.md#stage-0-compatibility)，按上游参考实现补齐导入步骤。随后编译器会编译自身，第三、四阶段的二进制必须逐字节一致。首次构建可能需要数小时。后续构建复用 `~/.local/share/rattlekit` 下的本地结果。
 
 ```sh
 cd RattleKit

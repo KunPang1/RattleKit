@@ -72,7 +72,12 @@ def compile_source(root, jobs, seed):
         # Upstream splits manifest entries on whitespace. Use relative paths
         # even when the user's home directory contains a space.
         manifest.write_text(manifest.read_text().replace(str(root) + "/", "../../"))
+        # This revision's Python driver omits the List Round argument that
+        # reference/stage0/stage0.sh supplies for large crates, including core.
+        patch = Path(__file__).resolve().parents[1] / "tools/macos-stage0.patch"
+        run("git", "apply", patch)
         bootstrap("compile.py", "-j", str(jobs), "--work", seed.with_suffix(".work"), manifest, seed)
+        run("git", "apply", "--reverse", patch)
     else:
         print(f"Using explicitly trusted local bootstrap compiler {seed}", file=sys.stderr)
     # This also builds the AnTT facade from source and requires byte-identical stages 3 and 4.

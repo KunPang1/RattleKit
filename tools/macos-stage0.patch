@@ -1,0 +1,31 @@
+diff --git a/rattle/bootstrap/macos/compile.py b/rattle/bootstrap/macos/compile.py
+index 4afdd7ea1..5835a8c8f 100644
+--- a/rattle/bootstrap/macos/compile.py
++++ b/rattle/bootstrap/macos/compile.py
+@@ -361,11 +361,24 @@ def run_stage0_mir(work: BuildWork, crates_spec: list[tuple[str, Path, list[str]
+                 syn_names + parts + crate_mods,
+             )
+         else:
++            # Follow reference/stage0/stage0.sh for large crates.
++            rounds: list[str] = []
++            while True:
++                name = f"Round{len(rounds) + 1}_{cname}"
++                val = work.step(
++                    name,
++                    "Round",
++                    f"import_round {crate_expr} ({antt_list(parts)}) ({antt_list(rounds)})",
++                    syn_names + parts + rounds + crate_mods,
++                )
++                rounds.append(name)
++                if not val.startswith("record {failures = []; more = true"):
++                    break
+             work.step(
+                 f"Imported_{cname}",
+                 "Named",
+-                f"import_crate {crate_expr} ({antt_list(parts)})",
+-                syn_names + parts + crate_mods,
++                f"import_crate {crate_expr} ({antt_list(parts)}) ({antt_list(rounds)})",
++                syn_names + parts + rounds + crate_mods,
+             )
+             work.step(
+                 f"Crate_{cname}",
