@@ -1,0 +1,116 @@
+// Pure integer geometry. One tick is 1/64 of a macOS desktop point.
+// Endpoints and doubled centers are widened before any arithmetic.
+#[total]
+fn extent(x: i32, w: i32) -> i64
+    ensures { result ≡ x +ℤ w }
+{
+    x as i64 + w as i64
+}
+
+#[total]
+pub fn twice_center(origin: i32, length: i32) -> i64
+    ensures { result ≡ origin +ℤ origin +ℤ length }
+{
+    origin as i64 + extent(origin, length)
+}
+
+#[total]
+fn inside(x: i32, w: i32, p: i32) -> bool
+    ensures hit { result ≡ true → (x ≤ℤ p) × (p <ℤ x +ℤ w) }
+    ensures miss { result ≡ false → (p <ℤ x) ⊎ (x +ℤ w ≤ℤ p) }
+{
+    p >= x && (p as i64) < extent(x, w)
+}
+
+#[total]
+fn overlap(x: i32, w: i32, y: i32, h: i32) -> bool
+    ensures hit { result ≡ true → (pos 0 <ℤ w) × (pos 0 <ℤ h) × (x <ℤ y +ℤ h) × (y <ℤ x +ℤ w) }
+    ensures miss { result ≡ false → (w ≤ℤ pos 0) ⊎ (h ≤ℤ pos 0) ⊎ (y +ℤ h ≤ℤ x) ⊎ (x +ℤ w ≤ℤ y) }
+{
+    w > 0 && h > 0 && (x as i64) < extent(y, h) && (y as i64) < extent(x, w)
+}
+
+// A translation of two i32 positions can exceed the i32 range.
+// Also accept the full range of differences for the return trip.
+#[total]
+pub fn screen(origin: i32, p: i64) -> i64
+    requires { (pos 0 ≤ℤ p +ℤ pos 4294967296) × (p ≤ℤ pos 4294967296) }
+    ensures { result ≡ origin +ℤ p }
+{
+    origin as i64 + p
+}
+
+#[total]
+pub fn local(origin: i32, p: i64) -> i64
+    requires { (pos 0 ≤ℤ p +ℤ pos 4294967296) × (p ≤ℤ pos 4294967296) }
+    ensures { result ≡ p -ℤ origin }
+{
+    p - origin as i64
+}
+
+#[total]
+pub fn round_trip(origin: i32, p: i32) -> bool
+    ensures { result ≡ true }
+{
+    let q = p as i64;
+    local(origin, screen(origin, q)) == q && screen(origin, local(origin, q)) == q
+}
+
+// Content length 1..=16384 pt, desktop origin strictly inside ±10000000 pt.
+#[total]
+pub fn valid(origin: i32, length: i32) -> bool
+    ensures good {
+        result ≡ true →
+            (pos 64 ≤ℤ length) × (length ≤ℤ pos 1048576)
+            × (origin <ℤ pos 640000000) × (pos 0 <ℤ origin +ℤ pos 640000000)
+    }
+    ensures bad {
+        result ≡ false →
+            (length <ℤ pos 64) ⊎ (pos 1048576 <ℤ length)
+            ⊎ (pos 640000000 ≤ℤ origin) ⊎ (origin +ℤ pos 640000000 ≤ℤ pos 0)
+    }
+{
+    length >= 64 && length <= 1048576 && origin > -640000000 && origin < 640000000
+}
+
+#[total]
+pub fn contains(x: i32, y: i32, w: i32, h: i32, px: i32, py: i32) -> bool
+    ensures hit { result ≡ true → (x ≤ℤ px) × (px <ℤ x +ℤ w) × (y ≤ℤ py) × (py <ℤ y +ℤ h) }
+    ensures miss { result ≡ false → (px <ℤ x) ⊎ (x +ℤ w ≤ℤ px) ⊎ (py <ℤ y) ⊎ (y +ℤ h ≤ℤ py) }
+{
+    inside(x, w, px) && inside(y, h, py)
+}
+
+#[total]
+pub fn intersects(x: i32, y: i32, w: i32, h: i32, a: i32, b: i32, u: i32, v: i32) -> bool
+    ensures hit {
+        result ≡ true →
+            (pos 0 <ℤ w) × (pos 0 <ℤ u) × (x <ℤ a +ℤ u) × (a <ℤ x +ℤ w)
+            × (pos 0 <ℤ h) × (pos 0 <ℤ v) × (y <ℤ b +ℤ v) × (b <ℤ y +ℤ h)
+    }
+    ensures miss {
+        result ≡ false →
+            (w ≤ℤ pos 0) ⊎ (u ≤ℤ pos 0) ⊎ (a +ℤ u ≤ℤ x) ⊎ (x +ℤ w ≤ℤ a)
+            ⊎ (h ≤ℤ pos 0) ⊎ (v ≤ℤ pos 0) ⊎ (b +ℤ v ≤ℤ y) ⊎ (y +ℤ h ≤ℤ b)
+    }
+{
+    overlap(x, w, a, u) && overlap(y, h, b, v)
+}
+
+#[total]
+pub fn symmetric(x: i32, y: i32, w: i32, h: i32, a: i32, b: i32, u: i32, v: i32) -> bool
+    ensures { result ≡ true }
+{
+    intersects(x, y, w, h, a, b, u, v) == intersects(a, b, u, v, x, y, w, h)
+}
+
+#[total]
+pub fn clamp(length: i32, low: i32, high: i32) -> i32
+    requires { low ≤ℤ high }
+    ensures bounded { (low ≤ℤ result) × (result ≤ℤ high) }
+    ensures below { length <ℤ low → result ≡ low }
+    ensures above { high <ℤ length → result ≡ high }
+    ensures unchanged { low ≤ℤ length → length ≤ℤ high → result ≡ length }
+{
+    if length < low { low } else if length > high { high } else { length }
+}

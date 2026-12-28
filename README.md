@@ -8,7 +8,7 @@
 
 ## Run the counter
 
-Open Terminal in the folder where you want to create **HelloMac**. You need an Apple Silicon Mac running macOS 15 or later, Apple Command Line Tools and Python 3.9+. If Git is missing, run `xcode-select --install` first.
+Open Terminal in the folder where you want to create **HelloMac**. You need an Apple Silicon Mac running macOS 15 or later, Apple Command Line Tools and Python 3.9+. Install [rustup](https://rustup.rs/) for the default source build. If Git is missing, run `xcode-select --install` first.
 
 ```sh
 git clone --depth 1 https://github.com/KunPang1/RattleKit.git
@@ -17,15 +17,31 @@ RattleKit/bin/new HelloMac
 
 Click **Click me +1** or press Space to count. Press Esc to quit. Change the greeting in `HelloMac/src/main.rt` and run `./HelloMac/run` to see your edit. The signed app is in `HelloMac/build/HelloMac.app`.
 
+If you already trust a local installation, use `RattleKit/bin/new --quick HelloMac` in place of the second command. The launcher remembers this choice. Quick mode checks the compiler SHA-256 and works offline without Rust. You still trust the local scripts, libraries and proof cache. Use `bin/new --quick HelloMac` for an editable project. Its `./HelloMac/run` keeps using the local quick path.
+
 Already cloned the kit? Run `bin/run` inside it to try the [counter](examples/hello/src/main.rt) without creating a project.
 
+## Build from source and verify
+
+By default [bin/setup](bin/setup) fetches a pinned [Open Rattle revision](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos), builds AnTT with Cargo and uses AnTT to build the first compiler. The compiler then builds itself. Stages 3 and 4 must match byte for byte. The first bootstrap can take hours. Subsequent runs reuse the local build under `~/.local/share/rattlekit`.
+
+```sh
+cd RattleKit
+unset OPEN_RATTLE_ROOT
+bin/setup --from-source
+bin/verify
+bin/test
+```
+
+The [event core](verified/src/main.rt) uses 18 postconditions across four functions to prove when a double click counts, when to redraw, which windows keep the app alive and how frame rates are bounded. The [geometry core](verified/src/geometry.rt) proves bounds, hit tests, intersections and coordinate round trips on a grid of 1/64 point. See the [single-window](src/window.rt) and [multi-window](src/windows.rt) callers.
+
+Every app build runs AnTT's `theorem` and `verdict` on a snapshot of the core, executes its smoke cases and compiles the same files into the app. The proof covers the standalone core's MIR. Floating-point conversion, off-grid calculations, AppKit, native callbacks and ARM64 machine code are outside its scope. The complete GUI still builds with `--unproved`. A [negative test](tests/verification.sh) maps 119 FPS to 1 FPS and checks that the build stops.
+
 <details>
-<summary>Toolchain, offline builds and existing installations</summary>
+<summary>Existing toolchains and build options</summary>
 
-The first build downloads the [ARM64 toolchain](https://github.com/KunPang1/RattleKit/releases/tag/toolchain-87e28cb24-1) packaged by RattleKit from [Open Rattle 87e28cb24](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos). [Setup](bin/setup) checks the archive SHA-256 and both local code signatures before installing under `~/.local/share/rattlekit`. The bundle includes a precompiled standard library. Subsequent builds work offline. No Rust installation, administrator password or shell profile changes are needed.
-
-- Run `bin/setup` to prepare just the toolchain or print its current location.
-- To use a built checkout, set `OPEN_RATTLE_ROOT` to its root. Otherwise setup reuses `~/.local/share/open-rattle` if present. A broken explicit path stops the build. Use `unset OPEN_RATTLE_ROOT` to return to automatic selection.
+- Set `OPEN_RATTLE_ROOT` explicitly to use a trusted built checkout. An invalid path stops the build. Setup ignores legacy installations by default.
+- To bootstrap with a local compiler you trust, run `root=$(bin/setup --seed /path/to/build/rattle)` and on success `export OPEN_RATTLE_ROOT="$root"`. This skips the AnTT build of stage 1, builds subsequent stages from source and uses a separate cache. See the [build notes](tools/README.md).
 - Keep the project and framework folders together. If you move one, use `RATTLEKIT=/path/to/RattleKit ./HelloMac/run`. Choose a new project name starting with a letter and containing only ASCII letters, digits and hyphens. Existing folders are never overwritten.
 - Run `bin/test` for the full suite, including a [drawing probe](tests/check.rt) that captures its first frame in `build/probe.png`.
 
@@ -146,6 +162,33 @@ let local = desktop.from_screen(1, screen);
 - `Change::Input` carries mouse or key events. `Change::Frame` reports initial content bounds and subsequent geometry changes. `Change::Minimized(bool)` reports completed transitions. `Change::Closed` retires the ID. The loop exits when all regular windows close or `finished()` returns true.
 - `frame`, `place` and `visible_area` use points from the primary screen's top left, with positive Y downward. Content frames exclude title bars. Coordinates may be negative. Use `limits` to update size constraints, `set_title`, `show`, `focus`, `minimize` and `close` to manage windows.
 - `Spec::overlay` creates a hidden, transparent canvas that floats above windows, passes clicks through and hides on deactivation. Call `show(id, true)` to reveal it. All operations target the app's own windows and need no screen capture or Accessibility permission.
+
+### Window geometry and collisions
+
+These two windows share an edge at screen x = 0. A point on that edge belongs to the window on the right. The two frames have no area in common.
+
+```rust
+use rattlekit::{pt, rect};
+
+let a = rect(-320.0, 40.0, 320.0, 200.0);
+let b = rect(0.0, 40.0, 100.0, 100.0);
+let p = pt(8.5, 10.0);
+assert!(a.fits_window());
+assert!(!a.intersects(b));
+assert!(!a.contains(b.origin));
+assert_eq!(a.from_screen(a.to_screen(p)), p);
+```
+
+| [API](src/geometry.rt) | [Properties proved for the integer core](verified/src/geometry.rt) |
+| --- | --- |
+| `Rect::fits_window`, `Desktop::place` | Per axis, the absolute origin is below 10 million points and length is 1–16384 points inclusive. For ordered limits, clamping preserves in-range sizes and selects the nearest limit otherwise. |
+| `Rect::center`, `contains` | The doubled center preserves half ticks. Hits include the left and top edges and exclude the right and bottom edges. |
+| `Rect::intersects` | Both axes must overlap by a positive length. Swapping the frames preserves the answer. Empty rectangles and edge or corner contact never count. |
+| `Rect::to_screen`, `from_screen` | The corresponding `Desktop` methods share these translations. Adding and subtracting the origin on each axis restores the input in either order. |
+
+**Verification result** · `bin/verify` passed with Open Rattle `87e28cb24`. The geometry module has 12 total functions and 20 postconditions. The [geometry checks](tests/geometry.sh) also confirmed that the prover rejects five deliberate changes to size validation, hit edges, overlap, translation and clamping.
+
+The proof covers inputs exactly representable in signed 32-bit ticks of 1/64 point. Arithmetic widens to 64 bits. The [adapter](src/geometry.rt) keeps off-grid values in floating point without snapping them to the grid. [Regression tests](tests/geometry.rt) and [window tests](tests/windows.rt) exercise the adapter and AppKit outside the proof.
 
 ### Desktop companions and local state
 
@@ -270,6 +313,6 @@ Run `tests/ocr.sh` to test the worker and measure warm-up, full-frame, cropped a
 
 Use `run` for one canvas or `windows::run` for a set of independent windows. Native helper windows support multiple pins, selection overlays and one markup editor. Drawn buttons lack individual accessibility nodes. General multi-document windows and Metal rendering are outside the current scope.
 
-Rattle compiles the app and library from `.rt` files written in its Rust dialect. The system interface uses the Objective-C runtime, the C ABI and platform support from the toolchain. The GUI build has no formal proof.
+Rattle compiles the app and library from `.rt` files written in its Rust dialect. The system interface uses the Objective-C runtime, the C ABI and platform support from the toolchain. See [proof coverage](#build-from-source-and-verify) for the verified core and its boundaries.
 
 The [Objective-C bindings](src/objc.rt) and parts of the [window registration and event loop](src/window.rt) adapt code from [battle](https://github.com/midagedev/battle/tree/ea0f5a881ec3bcb64884e8881541bd3e983d556e). The packager includes the [original MIT notice](NOTICE-battle.txt) in the app resources alongside the [RattleKit MIT license](LICENSE).

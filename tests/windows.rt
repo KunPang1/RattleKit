@@ -47,6 +47,11 @@ impl MultiApp for Example {
                 assert_eq!(w.from_screen(0, p), pt(120.0, 25.0));
                 assert_eq!(w.from_screen(1, p), pt(-170.0, 25.0));
                 let mut f = w.frame(1);
+                let mut small = f;
+                small.size.w = 100.0;
+                assert!(w.place(1, small));
+                assert_eq!(w.frame(1).size.w, 150.0);
+                assert!(!w.frame(0).intersects(w.frame(1)));
                 f.origin.y += 18.0;
                 f.size.w = 180.0;
                 assert!(w.place(1, f));

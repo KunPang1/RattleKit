@@ -1,15 +1,25 @@
-# Packaging Open Rattle for Apple Silicon
+# Building the Open Rattle toolchain
 
-This is the maintainer procedure for the RattleKit toolchain release. App developers can run [the quick start](../README.md#run-the-counter) instead.
-
-1. Start from a clean [Open Rattle checkout](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389). Follow its [macOS bootstrap instructions](https://github.com/openrattleorg/rattle/blob/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos/README.md) with the pinned Rust toolchain. Set `RUSTFLAGS` before building the facade to remap local source and Cargo paths. For example, use `--remap-path-prefix=$PWD=/open-rattle` with an absolute checkout path.
-2. Use the compiler that reproduces the pinned SHA-256. The first release uses the compiler from [the upstream cross build](https://github.com/openrattleorg/rattle/actions/runs/51556423059), compared byte for byte with a native rebuild. The archive contains the rebuilt AnTT facade. Both binaries have ad hoc signatures. Keep the generated Cargo workspace in `build/macos-facade-dylib` for its dependency licenses.
-3. Run the packager from the Open Rattle checkout. It selects the inputs for `bin/build` and `--prove`, materializes linked files, includes notices and caches the standard library. Use an output path outside the checkout.
+Run these commands from the RattleKit checkout on Apple Silicon, macOS 15 or later. Use Apple Command Line Tools, Python 3.9+ and [rustup](https://rustup.rs/). The upstream Rust toolchain file selects `nightly-2026-08-15`. Allow network access for Git, Rust and Cargo during the first build.
 
 ```sh
-python3 -B "$RATTLEKIT/tools/bundle-toolchain.py" ../open-rattle-macos-arm64.tar.gz
+unset OPEN_RATTLE_ROOT
+bin/setup --from-source -j 4
+bin/verify
+tests/quickstart.sh
+bin/test
 ```
 
-4. Set a fresh release version and the archive digest in [bin/setup](../bin/setup). Never replace an existing asset. From RattleKit run `tests/quickstart.sh /absolute/path/to/open-rattle-macos-arm64.tar.gz`. Also exercise `bin/test` and the OrbitPost proof against the extracted toolchain. Publish the asset and checksum under the matching tag, then repeat the quick start with an empty home directory.
+[Setup](../bin/setup) follows the [pinned upstream bootstrap](https://github.com/openrattleorg/rattle/blob/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos/README.md#building-from-scratch-on-apple-silicon-macos). It checks the Git revision, builds AnTT using its lockfile, generates mounts and compiler sources, and runs the stage 0 interpreter to produce stage 1. Self-hosting builds stages 2–4 and the native AnTT facade. The install requires identical stage 3 and 4 executables and valid local signatures. Agreement checks reproducibility within this bootstrap. The upstream source, build tools and OS remain trusted.
 
-The packaged subset supports RattleKit builds. Use a full upstream checkout to rebuild the compiler, run upstream self-tests or modify the toolchain.
+Setup writes progress to stderr and the resulting checkout path to stdout. The default cache is `~/.local/share/rattlekit/source-<revision>`. The first run may take hours. Use a lower job count on memory-constrained machines. A failed build leaves the previous installation alone.
+
+## Explicit alternatives
+
+For an offline start, run `root=$(bin/setup --quick) && export OPEN_RATTLE_ROOT="$root"`. This checks the compiler SHA-256 and prints the selected path. It searches local source builds first, then `~/.local/share/open-rattle` and the previous `~/.local/share/rattlekit/open-rattle-87e28cb24-1` cache. Only use this if you trust those installations, including the scripts, facade and proof cache. A digest check on the executable alone cannot establish their provenance.
+
+- Point `OPEN_RATTLE_ROOT` at your own built checkout of the pinned revision to skip setup. The kit uses its compiler, proof driver, logic cache and libraries. Use only a checkout you trust.
+- To supply the first compiler yourself, run `root=$(bin/setup --seed /absolute/path/to/build/rattle) && export OPEN_RATTLE_ROOT="$root"`. This trusts the seed and its dependencies. The seeded build has its own cache at `source-<revision>-seeded`. A second seeded invocation reuses that cache for this revision.
+- Unset `OPEN_RATTLE_ROOT` for the default path. The `--from-source` flag ignores the override and reuses only the default source build.
+
+To inspect the verification boundary, compare the [contracts](../verified/src) with the [build script](../bin/build). Run [the geometry tests](../tests/geometry.sh) and [the frame-rate regression](../tests/verification.sh) to see the prover reject deliberately broken copies. These tests leave the original sources untouched.

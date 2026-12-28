@@ -1,0 +1,89 @@
+//! Bridge from AppKit points to the verified 1/64-point integer grid.
+//! Never round a fractional position to fit the grid.
+use crate::{Point, Rect, pt};
+use rkevents::geometry as grid;
+
+fn ticks(v: f64) -> Option<i32> {
+    let n = v * 64.0;
+    if n >= -2147483648.0 && n <= 2147483647.0 && (n as i32) as f64 == n {
+        Some(n as i32)
+    } else {
+        None
+    }
+}
+
+fn translated(origin: f64, value: f64, to_screen: bool) -> f64 {
+    if let (Some(o), Some(p)) = (ticks(origin), ticks(value)) {
+        let exact = if to_screen {
+            grid::screen(o, p as i64)
+        } else {
+            grid::local(o, p as i64)
+        };
+        return exact as f64 / 64.0;
+    }
+    if to_screen { origin + value } else { value - origin }
+}
+
+pub(crate) fn clamp_length(length: f64, low: f64, high: f64) -> f64 {
+    if let (Some(n), Some(lo), Some(hi)) = (ticks(length), ticks(low), ticks(high)) {
+        if lo <= hi {
+            return grid::clamp(n, lo, hi) as f64 / 64.0;
+        }
+    }
+    length.clamp(low, high)
+}
+
+impl Rect {
+    fn grid_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        Some((ticks(self.origin.x)?, ticks(self.origin.y)?, ticks(self.size.w)?, ticks(self.size.h)?))
+    }
+
+    /// Check the content bounds accepted by Desktop::place, before size limits.
+    pub fn fits_window(&self) -> bool {
+        if let Some((x, y, w, h)) = self.grid_bounds() {
+            return grid::valid(x, w) && grid::valid(y, h);
+        }
+        self.size.w >= 1.0 && self.size.h >= 1.0
+            && self.size.w <= 16384.0 && self.size.h <= 16384.0
+            && self.origin.x.abs() < 1.0e7 && self.origin.y.abs() < 1.0e7
+    }
+
+    /// Top and left edges belong to the rectangle. Bottom and right do not.
+    pub fn contains(&self, p: Point) -> bool {
+        if let (Some((x, y, w, h)), Some(px), Some(py)) =
+            (self.grid_bounds(), ticks(p.x), ticks(p.y))
+        {
+            return grid::contains(x, y, w, h, px, py);
+        }
+        p.x >= self.origin.x && p.y >= self.origin.y
+            && p.x < self.origin.x + self.size.w && p.y < self.origin.y + self.size.h
+    }
+
+    /// Axis-aligned collision with positive area. Touching edges do not collide.
+    pub fn intersects(&self, other: Rect) -> bool {
+        if let (Some((x, y, w, h)), Some((a, b, u, v))) = (self.grid_bounds(), other.grid_bounds()) {
+            return grid::intersects(x, y, w, h, a, b, u, v);
+        }
+        self.size.w > 0.0 && self.size.h > 0.0 && other.size.w > 0.0 && other.size.h > 0.0
+            && self.origin.x < other.origin.x + other.size.w
+            && other.origin.x < self.origin.x + self.size.w
+            && self.origin.y < other.origin.y + other.size.h
+            && other.origin.y < self.origin.y + self.size.h
+    }
+
+    pub fn center(&self) -> Point {
+        if let Some((x, y, w, h)) = self.grid_bounds() {
+            return pt(grid::twice_center(x, w) as f64 / 128.0,
+                      grid::twice_center(y, h) as f64 / 128.0);
+        }
+        pt(self.origin.x + self.size.w * 0.5, self.origin.y + self.size.h * 0.5)
+    }
+
+    pub fn to_screen(&self, p: Point) -> Point {
+        pt(translated(self.origin.x, p.x, true), translated(self.origin.y, p.y, true))
+    }
+
+    pub fn from_screen(&self, p: Point) -> Point {
+        pt(translated(self.origin.x, p.x, false), translated(self.origin.y, p.y, false))
+    }
+}

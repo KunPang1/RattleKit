@@ -3,6 +3,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 mkdir -p build
+tests/verification.sh
+tests/geometry.sh
 bin/build examples/hello/src/main.rt build/hello
 bin/app build/hello build/Hello.app local.rattlekit.hello
 bin/build tests/history.rt build/history

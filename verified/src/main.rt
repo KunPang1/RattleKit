@@ -1,0 +1,67 @@
+pub mod geometry;
+
+// Pure decisions shared by the AppKit event loops and the standalone proof.
+#[total]
+pub fn double_click(pressed: bool, count: isize) -> bool
+    ensures cancelled { pressed ≡ false → result ≡ false }
+    ensures accepted { pressed ≡ true → count ≡ pos 2 → result ≡ true }
+    ensures exact { result ≡ true → count ≡ pos 2 }
+{
+    pressed && count == 2
+}
+
+#[total]
+pub fn should_draw(dirty: bool, active: bool, rate: u32, due: bool) -> bool
+    ensures input { dirty ≡ true → result ≡ true }
+    ensures hidden { dirty ≡ false → active ≡ false → result ≡ false }
+    ensures paused { dirty ≡ false → rate ≡ 0 → result ≡ false }
+    ensures early { dirty ≡ false → due ≡ false → result ≡ false }
+    ensures scheduled { active ≡ true → 0 < rate → due ≡ true → result ≡ true }
+{
+    dirty || (active && rate > 0 && due)
+}
+
+#[total]
+pub fn keeps_alive(closed: bool, overlay: bool, has_status: bool) -> bool
+    ensures stopped { closed ≡ true → result ≡ false }
+    ensures regular { closed ≡ false → overlay ≡ false → result ≡ true }
+    ensures resident { closed ≡ false → has_status ≡ true → result ≡ true }
+    ensures orphan { overlay ≡ true → has_status ≡ false → result ≡ false }
+{
+    !closed && (!overlay || has_status)
+}
+
+// Zero disables periodic drawing in should_draw, but a dirty frame still
+// schedules its next deadline. Never divide by zero in either loop.
+#[total]
+pub fn frame_rate(rate: u32, multi: bool) -> u32
+    ensures range { (1 ≤ result) × (result ≤ 240) }
+    ensures zero { rate ≡ 0 → result ≡ 1 }
+    ensures common { 1 ≤ rate → rate ≤ 120 → result ≡ rate }
+    ensures desktop { multi ≡ true → 120 ≤ rate → result ≡ 120 }
+    ensures single { multi ≡ false → 120 ≤ rate → rate ≤ 240 → result ≡ rate }
+    ensures ceiling { multi ≡ false → 240 ≤ rate → result ≡ 240 }
+{
+    if rate == 0 { 1 }
+    else if multi && rate > 120 { 120 }
+    else if rate > 240 { 240 }
+    else { rate }
+}
+
+#[total]
+fn main() -> u8 {
+    if geometry::clamp(99, 1, 42) != 42 { return 9; }
+    if !geometry::valid(-6400, 64) || geometry::valid(0, 63) { return 5; }
+    if !geometry::contains(-64, 0, 64, 64, -64, 0)
+        || geometry::contains(-64, 0, 64, 64, 0, 0) { return 6; }
+    if geometry::intersects(-64, 0, 64, 64, 0, 0, 64, 64)
+        || !geometry::symmetric(-64, 0, 128, 64, 0, 0, 64, 64) { return 7; }
+    if !geometry::round_trip(-2147483648, 2147483647)
+        || geometry::twice_center(-64, 65) != -63 { return 8; }
+    if !double_click(true, 2) || double_click(false, 2) || double_click(true, -1) { return 1; }
+    if !should_draw(true, false, 0, false) || should_draw(false, true, 0, true) { return 2; }
+    if keeps_alive(true, false, true) || !keeps_alive(false, true, true) { return 3; }
+    if frame_rate(0, false) != 1 || frame_rate(121, true) != 120
+        || frame_rate(121, false) != 121 || frame_rate(4294967295, false) != 240 { return 4; }
+    0
+}

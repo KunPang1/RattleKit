@@ -3,7 +3,8 @@
 use crate::canvas::{Canvas, render};
 use crate::desktop::{self, Host, MenuItem};
 use crate::objc::*;
-use crate::{Event, pt};
+use crate::Event;
+use crate::geometry::clamp_length;
 use std::sync::Mutex;
 use std::time::Instant;
 unsafe extern "C" {
@@ -118,9 +119,6 @@ pub struct Desktop {
 fn valid(s: Size) -> bool {
     s.w >= 1.0 && s.h >= 1.0 && s.w <= 16384.0 && s.h <= 16384.0
 }
-fn fits(r: Rect) -> bool {
-    valid(r.size) && r.origin.x.abs() < 1.0e7 && r.origin.y.abs() < 1.0e7
-}
 impl Desktop {
     /// Current pointer location, even when another app has keyboard focus.
     pub fn pointer(&self) -> Point {
@@ -129,7 +127,7 @@ impl Desktop {
     /// Best-effort bounds of the front external app, without window titles.
     pub fn front_window(&self) -> Option<Rect> {
         let mut r = crate::rect(0.0, 0.0, 0.0, 0.0);
-        if unsafe { rk_front_frame(&mut r) } && fits(r) { Some(r) } else { None }
+        if unsafe { rk_front_frame(&mut r) } && r.fits_window() { Some(r) } else { None }
     }
     /// Pass clicks to the window below without changing stacking or visibility.
     pub fn pass_through(&mut self, id: usize, pass: bool) -> bool {
@@ -178,12 +176,10 @@ impl Desktop {
         s.shown && !s.mini && !s.closed
     }
     pub fn to_screen(&self, id: usize, p: Point) -> Point {
-        let o = self.frame(id).origin;
-        pt(o.x + p.x, o.y + p.y)
+        self.frame(id).to_screen(p)
     }
     pub fn from_screen(&self, id: usize, p: Point) -> Point {
-        let o = self.frame(id).origin;
-        pt(p.x - o.x, p.y - o.y)
+        self.frame(id).from_screen(p)
     }
     pub fn set_title(&mut self, id: usize, title: &str) {
         unsafe {
@@ -215,12 +211,12 @@ impl Desktop {
     /// Regular windows clamp to the configured limits. Read frame() for the result.
     pub fn place(&mut self, id: usize, mut r: Rect) -> bool {
         let s = &mut self.slots[id];
-        if s.closed || !fits(r) {
+        if s.closed || !r.fits_window() {
             return false;
         }
         if !s.overlay {
-            r.size.w = r.size.w.clamp(s.min.w, s.max.w);
-            r.size.h = r.size.h.clamp(s.min.h, s.max.h);
+            r.size.w = clamp_length(r.size.w, s.min.w, s.max.w);
+            r.size.h = clamp_length(r.size.h, s.min.h, s.max.h);
         }
         unsafe {
             rk_place_window(s.win, r);
@@ -509,7 +505,7 @@ fn register() -> Id {
 }
 impl Desktop {
     fn add(&mut self, cls: Id, spec: Spec) -> bool {
-        if !fits(spec.frame)
+        if !spec.frame.fits_window()
             || !valid(spec.min)
             || !valid(spec.max)
             || spec.min.w > spec.max.w
@@ -626,7 +622,7 @@ fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop, mut status: Opt
                 if !desk
                     .slots
                     .iter()
-                    .any(|s| !s.closed && (!s.overlay || status.is_some()))
+                    .any(|s| rkevents::keeps_alive(s.closed, s.overlay, status.is_some()))
                     || state.finished()
                 {
                     objc_autoreleasePoolPop(pool);
@@ -654,7 +650,7 @@ fn pump<A: MultiApp>(app: Id, state: &mut A, desk: &mut Desktop, mut status: Opt
                     flag(s.view, sel("setNeedsDisplay:\0"), true);
                     void(s.view, sel("displayIfNeeded\0"));
                 }
-                next = now + 1.0 / state.frame_rate().clamp(1, 120) as f64;
+                next = now + 1.0 / rkevents::frame_rate(state.frame_rate(), true) as f64;
             }
             let wait = (next - clock.elapsed().as_nanos() as f64 / 1000000000.0).clamp(0.0, 0.05);
             let until = send_real(class("NSDate\0"), sel("dateWithTimeIntervalSinceNow:\0"), wait);

@@ -8,7 +8,7 @@
 
 ## 跑通第一个窗口
 
-在 Mac 的终端里进入想存放 **HelloMac** 的目录，执行下面两行命令。需要 Apple 芯片、macOS 15 或更高版本、Apple 命令行工具和 Python 3.9 或更高版本。若没有 Git，先运行 `xcode-select --install`。
+在 Mac 的终端里进入想存放 **HelloMac** 的目录，执行下面两行命令。需要 Apple 芯片、macOS 15 或更高版本、Apple 命令行工具和 Python 3.9 或更高版本。默认从源码构建还需要 [rustup](https://rustup.rs/)。若没有 Git，先运行 `xcode-select --install`。
 
 ```sh
 git clone --depth 1 https://github.com/KunPang1/RattleKit.git
@@ -17,15 +17,31 @@ RattleKit/bin/new HelloMac
 
 点击 **Click me +1** 或按空格让计数器加一，按 Esc 退出。试着修改 `HelloMac/src/main.rt` 里的问候语，再执行 `./HelloMac/run` 看效果。签名后的应用在 `HelloMac/build/HelloMac.app`。
 
+已有可信的本地安装时，可将第二条命令换成 `RattleKit/bin/new --quick HelloMac`。启动脚本会记住这个选择。快速模式会核对编译器的 SHA-256，无需联网或安装 Rust。本地脚本、库和证明缓存仍需自行信任。执行 `bin/new --quick HelloMac` 会创建可编辑项目，之后用 `./HelloMac/run` 继续复用本地工具链。
+
 已经克隆了框架？在 RattleKit 目录运行 `bin/run` 就能直接体验[计数器](examples/hello/src/main.rt)，无需新建项目。
 
+## 从源码构建和验证
+
+默认情况下，[bin/setup](bin/setup) 从 GitHub 获取固定的 [Open Rattle 源码](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos)，用 Cargo 构建 AnTT，再用 AnTT 生成第一阶段的编译器。随后编译器会编译自身，第三、四阶段的二进制必须逐字节一致。首次构建可能需要数小时。后续构建复用 `~/.local/share/rattlekit` 下的本地结果。
+
+```sh
+cd RattleKit
+unset OPEN_RATTLE_ROOT
+bin/setup --from-source
+bin/verify
+bin/test
+```
+
+[事件核心](verified/src/main.rt)用四个函数的 18 条后置条件证明双击判定、重绘时机、窗口存活条件和帧率限制。[几何核心](verified/src/geometry.rt)证明整数网格上的边界检查、点命中、相交判定和坐标往返。每格为 1/64 点。[窗口](src/windows.rt)和[单画布](src/window.rt)都使用这些规则。
+
+每次应用构建都先用 AnTT 对同一份核心源码执行 `theorem` 和 `verdict`，运行验证产物，通过后才继续编译 GUI。证明覆盖独立核心的 MIR。浮点数转换、网格外的计算、AppKit、原生回调以及 ARM64 机器码都在证明范围之外。完整应用仍用 `--unproved` 编译。[反例测试](tests/verification.sh)会故意把 119 FPS 映射成 1 FPS，确认构建失败。
+
 <details>
-<summary>工具链、离线构建和已有安装</summary>
+<summary>已有工具链和构建选项</summary>
 
-首次构建会下载 RattleKit 基于 [Open Rattle 87e28cb24](https://github.com/openrattleorg/rattle/tree/87e28cb248b464167978c136681bb7fb07b39389/rattle/bootstrap/macos) 打包的 [ARM64 工具链](https://github.com/KunPang1/RattleKit/releases/tag/toolchain-87e28cb24-1)。[安装脚本](bin/setup)校验压缩包的 SHA-256 和两个二进制文件的本地签名后，才会安装到 `~/.local/share/rattlekit`。工具链已包含预编译的标准库，后续可以离线构建。无需安装 Rust、输入管理员密码或修改终端配置。
-
-- 运行 `bin/setup` 可以单独准备工具链或查看当前使用的路径。
-- 若已自行构建工具链，可把 `OPEN_RATTLE_ROOT` 设为对应仓库的根目录。否则优先复用已有的 `~/.local/share/open-rattle`。显式配置的路径有误时，构建会停止。用 `unset OPEN_RATTLE_ROOT` 恢复自动选择。
+- 通过 `OPEN_RATTLE_ROOT` 显式指定你信任的已构建源码目录。设置无效时会报错。默认不会自动选取旧工具链。
+- 若信任本地编译器，可先执行 `root=$(bin/setup --seed /path/to/build/rattle)`，成功后再执行 `export OPEN_RATTLE_ROOT="$root"`。这会跳过 AnTT 生成第一阶段编译器的步骤，后续阶段仍从源码构建，缓存单独存放。详见[构建说明](tools/README.md)。
 - 项目和框架可以一起移动。若单独移动了其中一个，运行 `RATTLEKIT=/path/to/RattleKit ./HelloMac/run`。项目名以英文字母开头，可包含英文字母、数字和连字符。新建项目不会覆盖已有目录。
 - 运行 `bin/test` 执行完整测试，其中的[图形探针](tests/check.rt)会把第一帧保存到 `build/probe.png`。
 
@@ -146,6 +162,33 @@ let local = desktop.from_screen(1, screen);
 - `Change::Input` 分发鼠标和键盘事件，`Change::Frame` 报告初始位置和后续变化，`Change::Minimized(bool)` 通知最小化和还原结果，`Change::Closed` 表示该 ID 已关闭。所有普通窗口关闭或 `finished()` 返回真时退出。
 - `frame`、`place` 和 `visible_area` 使用桌面点坐标。主屏幕左上角为原点，Y 轴向下，可出现负坐标。窗口矩形不含标题栏。用 `limits` 修改尺寸约束，用 `set_title`、`show`、`focus`、`minimize` 和 `close` 管理窗口。
 - `Spec::overlay` 创建默认隐藏的透明浮层，鼠标点击会穿透，应用失去焦点时自动隐藏。调用 `show(id, true)` 显示。接口只管理应用自己的窗口，无需录屏和辅助功能权限。
+
+### 窗口几何与碰撞
+
+相邻窗口可以共用一条边。下例中，屏幕横坐标 0 落在右侧窗口的左边界，两个窗口没有重叠。
+
+```rust
+use rattlekit::{pt, rect};
+
+let a = rect(-320.0, 40.0, 320.0, 200.0);
+let b = rect(0.0, 40.0, 100.0, 100.0);
+let p = pt(8.5, 10.0);
+assert!(a.fits_window());
+assert!(!a.intersects(b));
+assert!(!a.contains(b.origin));
+assert_eq!(a.from_screen(a.to_screen(p)), p);
+```
+
+| [接口](src/geometry.rt) | [整数核心证明的性质](verified/src/geometry.rt) |
+| --- | --- |
+| `Rect::fits_window`、`Desktop::place` | 每个轴的原点绝对值小于 1000 万点，边长在 1 至 16384 点内。给定有序上下限，普通窗口的尺寸限制会保留范围内的值，把越界值调整到对应边界。 |
+| `Rect::center`、`contains` | 先计算中心坐标的两倍，保留半格精度。命中范围包含左边和上边，排除右边和下边。 |
+| `Rect::intersects` | 两个轴都要有正长度的重叠。交换矩形不改变结果。空矩形、仅接触边或角均不碰撞。 |
+| `Rect::to_screen`、`from_screen` | 与 `Desktop` 的同名方法共用逻辑。逐轴加减窗口原点，两个方向的往返转换均恢复原坐标。 |
+
+**验证结果**　Open Rattle `87e28cb24` 的 `bin/verify` 运行通过，几何部分包含 12 个全函数和 20 条后置条件。[几何测试](tests/geometry.sh)还会分别改错尺寸边界、命中边界、相交条件、坐标符号和尺寸限制，验证证明器拒绝这五个反例。
+
+证明覆盖以 1/64 点为单位、可由有符号 32 位整数精确表示的输入。中间计算使用 64 位整数。[浮点适配层](src/geometry.rt)对网格外的值直接使用浮点计算，避免强制取整。适配层和 AppKit 行为由[回归测试](tests/geometry.rt)和[窗口测试](tests/windows.rt)检查，不在证明范围内。
 
 ### 桌面伙伴与本地状态
 
@@ -268,6 +311,6 @@ tools::recognize_with(path, tools::OcrOptions {
 
 ## 范围与致谢
 
-可选择单画布 `run` 或多窗口 `windows::run`。原有桌面接口可同时显示多张贴图、截图选区和一个标注编辑器。自绘按钮尚无独立的辅助功能节点，暂不支持通用多文档窗口和 Metal 渲染。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。GUI 构建未经过形式化证明。
+可选择单画布 `run` 或多窗口 `windows::run`。原有桌面接口可同时显示多张贴图、截图选区和一个标注编辑器。自绘按钮尚无独立的辅助功能节点，暂不支持通用多文档窗口和 Metal 渲染。应用与库均为 Rattle 的 Rust 方言 .rt 源码，由 Rattle 编译。系统交互使用 Objective-C Runtime 和 C ABI，运行时使用工具链附带的系统适配代码。[验证说明](#从源码构建和验证)列出了证明范围。
 
 [Objective-C 调用封装](src/objc.rt) 与 [窗口注册、消息循环](src/window.rt) 参考并改编自 [battle](https://github.com/midagedev/battle/tree/ea0f5a881ec3bcb64884e8881541bd3e983d556e) 的 MIT 代码。源代码保留 [许可及版权声明](NOTICE-battle.txt)，bin/app 会把声明放入应用资源。项目其余代码采用 [MIT 许可](LICENSE)。

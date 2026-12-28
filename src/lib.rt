@@ -5,6 +5,7 @@ pub mod activity;
 mod canvas;
 pub mod desktop;
 pub mod files;
+mod geometry;
 pub mod history;
 mod objc;
 pub mod quicklook;
@@ -19,19 +20,4 @@ pub use window::{App, Event, Window, load_int, play, run, run_panel, save_int, s
 
 pub fn pt(x: f64, y: f64) -> Point {
     Point { x, y }
-}
-
-impl Rect {
-    pub fn contains(&self, p: Point) -> bool {
-        p.x >= self.origin.x
-            && p.y >= self.origin.y
-            && p.x < self.origin.x + self.size.w
-            && p.y < self.origin.y + self.size.h
-    }
-    pub fn center(&self) -> Point {
-        pt(
-            self.origin.x + self.size.w * 0.5,
-            self.origin.y + self.size.h * 0.5,
-        )
-    }
 }

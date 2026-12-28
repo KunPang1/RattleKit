@@ -1,0 +1,40 @@
+#![dialect(Rust)]
+use rattlekit::{pt, rect};
+
+fn main() -> u8 {
+    let tick = 1.0 / 64.0;
+    let r = rect(-1200.5, 32.25, 300.0 + tick, 120.0);
+    assert!(r.fits_window());
+    assert_eq!(r.center(), pt(-1050.5 + tick / 2.0, 92.25));
+    assert!(r.contains(r.origin));
+    assert!(!r.contains(pt(-900.5 + tick, 32.25)));
+    assert!(!r.contains(pt(-1200.5, 152.25)));
+    let local = pt(17.25, -5.5);
+    assert_eq!(r.to_screen(local), pt(-1183.25, 26.75));
+    assert_eq!(r.from_screen(r.to_screen(local)), local);
+    assert_eq!(r.to_screen(r.from_screen(local)), local);
+    assert!(rect(-9999999.5, 0.0, 1.0, 16384.0).fits_window());
+    assert!(!rect(-10000000.0, 0.0, 1.0, 1.0).fits_window());
+    assert!(!rect(0.0, 0.0, 1.0 - tick, 1.0).fits_window());
+    assert!(!rect(0.0, 0.0, 16384.0 + tick, 1.0).fits_window());
+    assert!(!r.intersects(rect(-900.5 + tick, 32.25, 1.0, 120.0)));
+    assert!(r.intersects(rect(-900.5, 32.25, 1.0, 120.0)));
+    assert!(!r.intersects(rect(-1050.0, 32.25, 0.0, 1.0)));
+    assert!(!r.intersects(rect(-1050.0, 32.25, 1.0, -1.0)));
+
+    // A half tick must stay between adjacent grid positions.
+    let fine = rect(tick / 2.0, 0.0, 1.0, 1.0);
+    assert!(!fine.contains(pt(0.0, 0.0)));
+    assert!(fine.contains(pt(1.0, 0.5)));
+    assert!(fine.intersects(rect(1.0, 0.0, 1.0, 1.0)));
+    assert_eq!(fine.to_screen(pt(0.0, 0.0)), fine.origin);
+    assert_eq!(fine.center(), pt(0.5 + tick / 2.0, 0.5));
+    assert!(!rect(f64::NAN, 0.0, 1.0, 1.0).fits_window());
+    assert!(!r.contains(pt(f64::INFINITY, 0.0)));
+    let wide = rect(-33554432.0, 33554432.0 - tick, 4.0, 8.0);
+    assert_eq!(wide.center(), pt(-33554430.0, 33554436.0 - tick));
+    assert_eq!(wide.from_screen(wide.to_screen(wide.origin)), wide.origin);
+    assert_eq!(rect(1.0e10, -1.0e10, 2.0, 4.0).center(), pt(1.0e10 + 1.0, -1.0e10 + 2.0));
+    println!("Geometry: bounds, hits, collisions, translations and fractional fallback passed");
+    0
+}

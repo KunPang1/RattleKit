@@ -136,7 +136,7 @@ extern "C" fn mouse(view: Id, action: Sel, e: Id) {
         } else if action == sel("mouseUp:\0") {
             let start = DOWN.lock().unwrap().take();
             post(Event::Up(p));
-            if start.is_some() && get_int(e, sel("clickCount\0")) == 2 {
+            if rkevents::double_click(start.is_some(), get_int(e, sel("clickCount\0"))) {
                 QUEUE.lock().unwrap().push(Queued::DoubleClick(p));
             }
         } else if action == sel("mouseDragged:\0") {
@@ -407,7 +407,9 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>, panel: Opt
             }
             let now = clock.elapsed().as_nanos() as f64 / 1000000000.0;
             let shown = get_int(window, sel("occlusionState\0")) & 2 != 0;
-            if dirty || ((shown || panel.is_some()) && state.frame_rate() > 0 && now >= next) {
+            let active = shown || panel.is_some();
+            let rate = if !dirty && active { state.frame_rate() } else { 0 };
+            if rkevents::should_draw(dirty, active, rate, now >= next) {
                 state.event(Event::Tick(now));
                 for id in commands {
                     state.menu_action(id);
@@ -438,7 +440,7 @@ fn drive<A: App>(config: Window, state: &mut A, output: Option<&str>, panel: Opt
                 *FRAME.lock().unwrap() = Some(canvas);
                 flag(view, sel("setNeedsDisplay:\0"), true);
                 void(view, sel("displayIfNeeded\0"));
-                next = now + 1.0 / state.frame_rate().clamp(1, 240) as f64;
+                next = now + 1.0 / rkevents::frame_rate(state.frame_rate(), false) as f64;
                 dirty = false;
             }
             let wait = if (shown || panel.is_some()) && state.frame_rate() > 0 {

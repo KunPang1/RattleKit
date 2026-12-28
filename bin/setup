@@ -1,83 +1,135 @@
 #!/usr/bin/env python3
-"""Resolve Open Rattle for bin/build. Only the resolved path goes to stdout."""
+"""Build pinned Open Rattle sources locally. Only the resolved path goes to stdout."""
+import argparse
+import fcntl
 import hashlib
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
 
-VERSION = "87e28cb24-1"
-ASSET = "open-rattle-macos-arm64.tar.gz"
-URL = f"https://github.com/KunPang1/RattleKit/releases/download/toolchain-{VERSION}/{ASSET}"
-SHA256 = "8322611300f4e6563294638f659c7d2b999d38e131ac6cb726f52a9cdeba00d1"
+REPO = "https://github.com/openrattleorg/rattle.git"
+REV = "87e28cb248b464167978c136681bb7fb07b39389"
+# The pinned revision's self-hosted arm64 executable. Only used for local quick selection.
+COMPILER_SHA256 = "16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6"
+MAC = Path("rattle/bootstrap/macos")
 
 
 def check(root):
-    compiler = root / "build/rattle"
-    if not compiler.is_file() or not os.access(compiler, os.X_OK):
-        sys.exit(f"Missing executable {compiler}. Check OPEN_RATTLE_ROOT or unset it.")
-    for name in ("build/libantt_facade.dylib", "rattle/bootstrap/macos/prepare_std.py",
-                 "rattle/library/core/src/lib.rt"):
+    for name in ("build/rattle", "build/libantt_facade.dylib", MAC / "prepare_std.py",
+                 MAC / "prove_macos.py", "rattle/library/core/src/lib.rt"):
         if not (root / name).is_file():
-            sys.exit(f"Incomplete Open Rattle installation, missing {root / name}. "
-                     "Check OPEN_RATTLE_ROOT or move the incomplete installation aside.")
+            sys.exit(f"Incomplete Open Rattle checkout. Missing {root / name}.")
+    if not os.access(root / "build/rattle", os.X_OK):
+        sys.exit(f"Not executable: {root / 'build/rattle'}")
     return root
 
 
-def install(target):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        archive = Path(tmp) / ASSET
-        stage = Path(tmp) / "toolchain"
-        stage.mkdir()
-        print(f"Downloading Open Rattle {VERSION} from RattleKit Releases…", file=sys.stderr)
-        subprocess.run(["curl", "-q", "--fail", "--location", "--proto", "=https",
-                        "--retry", "2", "--connect-timeout", "15", "--max-time", "600",
-                        "--progress-bar" if sys.stderr.isatty() else "-sS",
-                        "--output", archive, URL], check=True)
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
-            sys.exit("Open Rattle checksum mismatch. Nothing was installed. "
-                     "Check your connection or update RattleKit and retry.")
-        subprocess.run(["/usr/bin/tar", "-xzf", archive, "-C", stage], check=True)
-        check(stage)
-        for binary in ("rattle", "libantt_facade.dylib"):
-            subprocess.run(["codesign", "--verify", "--strict", stage / "build" / binary],
-                           check=True)
-        try:
-            stage.rename(target)
-        except OSError:
-            # A concurrent first build may have published the complete directory.
-            if not target.is_dir():
-                raise
-    return check(target)
+def quick():
+    share = Path.home().resolve() / ".local/share"
+    cache = share / "rattlekit"
+    for candidate in (cache / ("source-" + REV), cache / ("source-" + REV + "-seeded"),
+                      share / "open-rattle", cache / "open-rattle-87e28cb24-1"):
+        compiler = candidate / "build/rattle"
+        if compiler.is_file() and hashlib.sha256(compiler.read_bytes()).hexdigest() == COMPILER_SHA256:
+            root = check(candidate.resolve())
+            print(f"Using local toolchain {root}", file=sys.stderr)
+            return root
+    sys.exit("No matching local compiler. Use bin/setup --from-source or set OPEN_RATTLE_ROOT.")
 
 
-def resolve():
+def compile_source(root, jobs, seed):
+    env = os.environ.copy()
+    # Upstream's generators expect antt/target/release/antt in this checkout.
+    for key in ("CARGO_TARGET_DIR", "X86_MODEL", "RUSTUP_TOOLCHAIN"):
+        env.pop(key, None)
+    env["CARGO_BUILD_JOBS"] = str(jobs)
+    env["ANTT_CACHE_DIR"] = str(root / "build/antt-cache")
+
+    def run(*args, cwd=root):
+        subprocess.run(args, cwd=cwd, env=env, stdout=sys.stderr, check=True)
+
+    def bootstrap(script, *args):
+        run(sys.executable, "-B", MAC / script, *args)
+
+    run("git", "init", "-q")
+    run("git", "fetch", "--quiet", "--no-tags", "--depth=1", REPO, REV)
+    run("git", "checkout", "--quiet", "--detach", REV)
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if actual != REV:
+        sys.exit(f"Expected Open Rattle {REV}, got {actual}.")
+    # Running inside antt/ lets rustup read the upstream rust-toolchain.toml.
+    run("cargo", "build", "--locked", "--release", cwd=root / "antt")
+    bootstrap("generate_mounts.py")
+    bootstrap("generate_sources.py")
+    if seed is None:
+        seed = root / "build/stage1/bootstrap"
+        manifest = seed.with_suffix(".crates")
+        bootstrap("build_rattle.py", "write-manifest", "compiler/cli/bootstrap", manifest)
+        # Upstream splits manifest entries on whitespace. Use relative paths
+        # even when the user's home directory contains a space.
+        manifest.write_text(manifest.read_text().replace(str(root) + "/", "../../"))
+        bootstrap("compile.py", "-j", str(jobs), "--work", seed.with_suffix(".work"), manifest, seed)
+    else:
+        print(f"Using explicitly trusted local bootstrap compiler {seed}", file=sys.stderr)
+    # This also builds the AnTT facade from source and requires byte-identical stages 3 and 4.
+    bootstrap("build_rattle.py", "self-host", seed, "-j", str(jobs))
+    # The disposable Cargo workspace contains absolute links into the staging path.
+    shutil.rmtree(root / "build/macos-facade-dylib")
+    check(root)
+    for binary in ("rattle", "libantt_facade.dylib"):
+        run("codesign", "--verify", "--strict", root / "build" / binary)
+
+
+def resolve(args):
     if sys.platform != "darwin" or platform.machine() != "arm64":
-        sys.exit("RattleKit requires an Apple Silicon Mac. Use a native terminal without Rosetta.")
+        sys.exit("RattleKit requires a native Apple Silicon terminal.")
     if int(platform.mac_ver()[0].split(".")[0]) < 15 or sys.version_info < (3, 9):
         sys.exit("RattleKit requires macOS 15 or newer and Python 3.9 or newer.")
     if subprocess.run(["xcrun", "--find", "clang"], stdout=subprocess.DEVNULL).returncode:
         sys.exit("Install Apple Command Line Tools with xcode-select --install and retry.")
-    if os.environ.get("OPEN_RATTLE_ROOT"):
+    if args.quick:
+        return quick()
+    if os.environ.get("OPEN_RATTLE_ROOT") and not args.from_source and not args.seed:
         return check(Path(os.environ["OPEN_RATTLE_ROOT"]).expanduser().resolve())
-    share = Path.home().resolve() / ".local/share"
-    legacy = share / "open-rattle"
-    if legacy.is_dir():
-        return check(legacy.resolve())
-    target = share / "rattlekit" / ("open-rattle-" + VERSION)
-    if target.exists():
-        return check(target)
-    return install(target)
+    if args.jobs < 1:
+        sys.exit("Choose a positive job count.")
+    if args.seed:
+        args.seed = args.seed.expanduser().resolve()
+        if not args.seed.is_file() or not os.access(args.seed, os.X_OK):
+            sys.exit(f"Missing executable seed compiler {args.seed}")
+    parent = Path.home().resolve() / ".local/share/rattlekit"
+    parent.mkdir(parents=True, exist_ok=True)
+    target = parent / ("source-" + REV + ("-seeded" if args.seed else ""))
+    with (parent / ".source.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if target.exists():
+            return check(target)
+        if not shutil.which("cargo"):
+            sys.exit("Install Rust with rustup for the source build, or set OPEN_RATTLE_ROOT "
+                     "to a trusted built checkout.")
+        print(f"Building Open Rattle {REV} from source. The full bootstrap can take hours.",
+              file=sys.stderr)
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            root = Path(tmp) / "open-rattle"
+            root.mkdir()
+            compile_source(root, args.jobs, args.seed)
+            root.rename(target)
+    return check(target)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 1:
-        sys.exit("Usage: bin/setup")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--quick", action="store_true", help="select a trusted local install matching the pinned compiler digest")
+    mode.add_argument("--from-source", action="store_true", help="ignore OPEN_RATTLE_ROOT and use the source build")
+    mode.add_argument("--seed", type=Path, metavar="COMPILER",
+                      help="use a trusted local Rattle compiler for stage 1 (separate cache)")
     try:
-        print(resolve())
+        print(resolve(parser.parse_args()))
     except (OSError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Open Rattle setup failed. {error}\nRetry bin/setup or set OPEN_RATTLE_ROOT "
-                 "to a built checkout.")
+        sys.exit(f"Open Rattle setup failed. {error}")
