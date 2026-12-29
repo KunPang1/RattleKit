@@ -1,0 +1,398 @@
+2026-12-29T14:38:45Z RattleKit 72d61b49f718ac4bb8fce5550388afbf2b145b54
+27.4
+arm64
+Python 3.14.3
+unset OPEN_RATTLE_ROOT RATTLEKIT ANTT_CACHE_DIR
+Default toolchain directory absent before setup.
+2026-12-29T14:38:46Z $ bin/setup --from-source
+Building Open Rattle 87e28cb248b464167978c136681bb7fb07b39389 from source. The full bootstrap can take hours.
+   Compiling libc v0.2.189
+   Compiling autocfg v1.5.0
+   Compiling zmij v1.0.23
+   Compiling serde_core v1.0.230
+   Compiling num-traits v0.2.19
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.11
+   Compiling cc v1.4.3
+   Compiling serde_json v1.0.157
+   Compiling antt-appendvec v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-appendvec)
+   Compiling antt-bytes v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-bytes)
+   Compiling num-integer v0.1.47
+   Compiling antt-terms v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-terms)
+   Compiling num-bigint v0.4.6
+   Compiling antt-ide v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-ide)
+   Compiling libmimalloc-sys v0.1.49
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling antt-text v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-text)
+   Compiling antt-process-sys v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-process-sys)
+   Compiling antt-matches v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-matches)
+   Compiling antt-values v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-values)
+   Compiling antt-tree v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-tree)
+   Compiling antt-judge v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/kernels/judge)
+   Compiling antt-refiner v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-refiner)
+   Compiling antt-native v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-native)
+   Compiling mimalloc v0.1.52
+   Compiling antt-elab v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-elab)
+   Compiling antt-tactics v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-tactics)
+   Compiling antt-formats v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-formats)
+   Compiling antt-meter v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-meter)
+   Compiling antt-proved-wide v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/kernels/proved/wide)
+   Compiling antt-proved-store v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/kernels/proved/store)
+   Compiling antt-proved-kernel v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/kernels/proved/kernel)
+   Compiling antt-core v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-core)
+   Compiling antt-proved v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/kernels/proved)
+   Compiling antt-lsp v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-lsp)
+   Compiling antt v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt)
+   Compiling agda2antt v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/tools/agda2antt)
+   Compiling antt-export v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-export)
+   Compiling antt-cli v0.0.0 ($HOME/.local/share/rattlekit/<staging>/open-rattle/antt/crates/antt-cli)
+    Finished `release` profile [optimized] target(s) in 12m 29s
+Generated rattle/build/{x86-model,call-table,mounts} natively on macOS.
+[gen] wrote $HOME/.local/share/rattlekit/<staging>/open-rattle/rattle/build/compiler/backend/abi/tables/listings/src/lib.rt (332289 bytes)
+[gen] wrote $HOME/.local/share/rattlekit/<staging>/open-rattle/rattle/build/compiler/proving/logic-hashes/src/lib.rt (37 logic libraries)
+[gen] wrote $HOME/.local/share/rattlekit/<staging>/open-rattle/rattle/build/compiler/cli/source-hash/src/lib.rt (hash=91896111132c23b4, 4398 .rt files)
+[manifest] wrote $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage1/bootstrap.crates (77 crates)
+[stage0] syntax: 544 batch(es)
+[stage0] syntax: 50/544
+[stage0] syntax: 100/544
+[stage0] syntax: 150/544
+[stage0] syntax: 200/544
+[stage0] syntax: 250/544
+[stage0] syntax: 300/544
+[stage0] syntax: 350/544
+[stage0] syntax: 400/544
+[stage0] syntax: 450/544
+[stage0] syntax: 500/544
+[stage0] syntax: 544/544
+[stage0] names: core
+[stage0] names: os
+[stage0] names: access
+[stage0] names: global
+[stage0] names: alloc
+[stage0] names: heap
+[stage0] names: std
+[stage0] names: std_lemmas
+[stage0] names: goal_lemmas
+[stage0] names: limits
+[stage0] names: base
+[stage0] names: encoding
+[stage0] names: stack
+[stage0] names: mir
+[stage0] names: memo
+[stage0] names: walk
+[stage0] names: pool
+[stage0] names: parallel
+[stage0] names: types
+[stage0] names: foreign
+[stage0] names: layout
+[stage0] names: object
+[stage0] names: assembler
+[stage0] names: adapters
+[stage0] names: runtime
+[stage0] names: hosted
+[stage0] names: table_listings
+[stage0] names: table_linking
+[stage0] names: recipes
+[stage0] names: tables
+[stage0] names: x64_refinement
+[stage0] names: x64_backend
+[stage0] names: wide_run
+[stage0] names: machine
+[stage0] names: x64
+[stage0] names: x64_support
+[stage0] names: parts
+[stage0] names: x64_theory
+[stage0] names: x64_performs
+[stage0] names: x86_processor
+[stage0] names: assembler_theory
+[stage0] names: o3_interface
+[stage0] names: ids
+[stage0] names: wide_limits
+[stage0] names: mid
+[stage0] names: o3_graph
+[stage0] names: link
+[stage0] names: linux
+[stage0] names: runtime_theory
+[stage0] names: x64_linking
+[stage0] names: codegen
+[stage0] names: arm64_macos
+[stage0] names: mir_library
+[stage0] names: link_prune
+[stage0] names: field_order
+[stage0] names: syntax
+[stage0] names: expansion
+[stage0] names: traits
+[stage0] names: resolve
+[stage0] names: link_versions
+[stage0] names: file_header
+[stage0] names: compiler_source
+[stage0] names: sparse_file
+[stage0] names: body
+[stage0] names: known
+[stage0] names: borrowck
+[stage0] names: files
+[stage0] names: held
+[stage0] names: typeck
+[stage0] names: elaborate
+[stage0] names: engine
+[stage0] names: interpreter
+[stage0] names: lower
+[stage0] names: lang_items
+[stage0] names: driver
+[stage0] names: cli
+[stage0] names: bootstrap
+[stage0] MIR: 2824 batch(es)
+[stage0] MIR: 100/2824
+[stage0] MIR: 200/2824
+[stage0] MIR: 300/2824
+[stage0] MIR: 400/2824
+[stage0] MIR: 500/2824
+[stage0] MIR: 600/2824
+[stage0] MIR: 700/2824
+[stage0] MIR: 800/2824
+[stage0] MIR: 900/2824
+[stage0] MIR: 1000/2824
+[stage0] MIR: 1100/2824
+[stage0] MIR: 1200/2824
+[stage0] MIR: 1300/2824
+[stage0] MIR: 1400/2824
+[stage0] MIR: 1500/2824
+[stage0] MIR: 1600/2824
+[stage0] MIR: 1700/2824
+[stage0] MIR: 1800/2824
+[stage0] MIR: 1900/2824
+[stage0] MIR: 2000/2824
+[stage0] MIR: 2100/2824
+[stage0] MIR: 2200/2824
+[stage0] MIR: 2300/2824
+[stage0] MIR: 2400/2824
+[stage0] MIR: 2500/2824
+[stage0] MIR: 2600/2824
+[stage0] MIR: 2700/2824
+[stage0] MIR: 2800/2824
+[stage0] MIR: 2824/2824
+[stage0] MIR complete: main_id=67300, statics=11091
+[macos] survey round 1: 1 item(s)
+[macos] survey round 2: 1 item(s)
+[macos] survey round 3: 14 item(s)
+[macos] survey round 4: 51 item(s)
+[macos] survey round 5: 78 item(s)
+[macos] survey round 6: 302 item(s)
+[macos] survey round 7: 734 item(s)
+[macos] survey round 8: 1186 item(s)
+[macos] survey round 9: 1951 item(s)
+[macos] survey round 10: 2817 item(s)
+[macos] survey round 11: 3846 item(s)
+[macos] survey round 12: 5190 item(s)
+[macos] survey round 13: 5458 item(s)
+[macos] survey round 14: 5513 item(s)
+[macos] survey round 15: 6083 item(s)
+[macos] survey round 16: 5477 item(s)
+[macos] survey round 17: 5081 item(s)
+[macos] survey round 18: 4831 item(s)
+[macos] survey round 19: 4386 item(s)
+[macos] survey round 20: 4298 item(s)
+[macos] survey round 21: 4045 item(s)
+[macos] survey round 22: 3824 item(s)
+[macos] survey round 23: 3250 item(s)
+[macos] survey round 24: 3151 item(s)
+[macos] survey round 25: 3093 item(s)
+[macos] survey round 26: 3053 item(s)
+[macos] survey round 27: 2689 item(s)
+[macos] survey round 28: 2233 item(s)
+[macos] survey round 29: 1728 item(s)
+[macos] survey round 30: 1354 item(s)
+[macos] survey round 31: 1036 item(s)
+[macos] survey round 32: 862 item(s)
+[macos] survey round 33: 669 item(s)
+[macos] survey round 34: 509 item(s)
+[macos] survey round 35: 395 item(s)
+[macos] survey round 36: 291 item(s)
+[macos] survey round 37: 197 item(s)
+[macos] survey round 38: 119 item(s)
+[macos] survey round 39: 82 item(s)
+[macos] survey round 40: 61 item(s)
+[macos] survey round 41: 34 item(s)
+[macos] survey round 42: 15 item(s)
+[macos] survey round 43: 3 item(s)
+[macos] surveyed 90003 items (11 stubs)
+[macos] emitting 465 Mach-O piece(s)
+[macos] pieces: 20/465
+[macos] pieces: 40/465
+[macos] pieces: 60/465
+[macos] pieces: 80/465
+[macos] pieces: 100/465
+[macos] pieces: 120/465
+[macos] pieces: 140/465
+[macos] pieces: 160/465
+[macos] pieces: 180/465
+[macos] pieces: 200/465
+[macos] pieces: 220/465
+[macos] pieces: 240/465
+[macos] pieces: 260/465
+[macos] pieces: 280/465
+[macos] pieces: 300/465
+[macos] pieces: 320/465
+[macos] pieces: 340/465
+[macos] pieces: 360/465
+[macos] pieces: 380/465
+[macos] pieces: 400/465
+[macos] pieces: 420/465
+[macos] pieces: 440/465
+[macos] pieces: 460/465
+[macos] pieces: 465/465
+[macos] built & ad-hoc signed native arm64 Mach-O: $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage1/bootstrap (131450056 bytes)
+=== STAGE 2: stage1/bootstrap -> stage2/rattle ===
+[build] wave 1: 1 crate(s) (core)
+[build] wave 2: 4 crate(s) (os, global, compiler_source, logic_hashes)
+[build] wave 3: 2 crate(s) (access, alloc)
+[build] wave 4: 1 crate(s) (heap)
+[build] wave 5: 1 crate(s) (std)
+[build] wave 6: 5 crate(s) (accepted, std_lemmas, wide_run, specializer_rules, base_slices)
+[build] wave 7: 5 crate(s) (goal_lemmas, machine, image_theory, cells_theory, specializer_passes)
+[build] wave 8: 10 crate(s) (limits, memo, x64, ids, wide_limits...)
+[build] wave 9: 14 crate(s) (base, pool, stack, x64_support, x64_theory...)
+[build] wave 10: 17 crate(s) (encoding, parallel, walk, parts, wide_x64_low...)
+[build] wave 11: 19 crate(s) (antt, mir, types, object, x64_performs...)
+[build] wave 12: 24 crate(s) (foreign, layout, assembler, x86_processor, link...)
+[build] wave 13: 23 crate(s) (adapters, runtime, table_listings, table_linking, x64_refinement...)
+[build] wave 14: 19 crate(s) (hosted, recipes, runtime_theory, x64_routines, assembly_theory...)
+[build] wave 15: 8 crate(s) (tables, x64_backend, vector, pipeline_theory, share...)
+[build] wave 16: 4 crate(s) (o3_interface, simplify, elaborate, proof_terms)
+[build] wave 17: 6 crate(s) (o3_graph, x64_linking, o3_bytes, columns, o3_tracking...)
+[build] wave 18: 5 crate(s) (codegen, o3_emission, o3_passes, o3_refinement, flat_machine)
+[build] wave 19: 11 crate(s) (arm64_macos, mir_library, beside, x64_assembly, o3_emit...)
+[build] wave 20: 9 crate(s) (assembled, lanes, o3_pipeline, o3_lanes, o3_words...)
+[build] wave 21: 7 crate(s) (to_mid, flat_emission, flat_sweeping, folded, pruning...)
+[build] wave 22: 5 crate(s) (o3, static_loads, rewrite, specialized, plain_atomics)
+[build] wave 23: 5 crate(s) (o3_worker, specializer, apply, rewrite_theory, mir_optimizer)
+[build] wave 24: 1 crate(s) (flat)
+[build] wave 25: 1 crate(s) (specializing)
+[build] wave 26: 1 crate(s) (backend)
+[build] wave 27: 1 crate(s) (objects)
+[build] wave 28: 1 crate(s) (rattle)
+[build] mir: 25/210 (805.6s)
+[build] mir: 50/210 (805.6s)
+[build] mir: 75/210 (805.6s)
+[build] mir: 100/210 (805.6s)
+[build] mir: 125/210 (805.6s)
+[build] mir: 150/210 (805.6s)
+[build] mir: 175/210 (805.6s)
+[build] mir: 200/210 (805.6s)
+[build] mir: 210/210 (831.6s)
+[shims] generated $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage2/antt.shims (70,667 bytes)
+[link] built $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage2/rattle (57,007,440 bytes in 234.96s)
+[facade] building native Apple Silicon libantt_facade.dylib...
+[facade] built $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage2/libantt_facade.dylib (58,635,312 bytes, 141 exported rattle_shim_* symbols)
+=== STAGE 3: stage2/rattle -> stage3/rattle ===
+[build] wave 1: 1 crate(s) (core)
+[build] wave 2: 4 crate(s) (os, global, compiler_source, logic_hashes)
+[build] wave 3: 2 crate(s) (access, alloc)
+[build] wave 4: 1 crate(s) (heap)
+[build] wave 5: 1 crate(s) (std)
+[build] wave 6: 5 crate(s) (accepted, std_lemmas, wide_run, specializer_rules, base_slices)
+[build] wave 7: 5 crate(s) (goal_lemmas, machine, image_theory, cells_theory, specializer_passes)
+[build] wave 8: 10 crate(s) (limits, memo, x64, ids, wide_limits...)
+[build] wave 9: 14 crate(s) (base, pool, stack, x64_support, x64_theory...)
+[build] wave 10: 17 crate(s) (encoding, parallel, walk, parts, wide_x64_low...)
+[build] wave 11: 19 crate(s) (antt, mir, types, object, x64_performs...)
+[build] wave 12: 24 crate(s) (foreign, layout, assembler, x86_processor, link...)
+[build] wave 13: 23 crate(s) (adapters, runtime, table_listings, table_linking, x64_refinement...)
+[build] wave 14: 19 crate(s) (hosted, recipes, runtime_theory, x64_routines, assembly_theory...)
+[build] wave 15: 8 crate(s) (tables, x64_backend, vector, pipeline_theory, share...)
+[build] wave 16: 4 crate(s) (o3_interface, simplify, elaborate, proof_terms)
+[build] wave 17: 6 crate(s) (o3_graph, x64_linking, o3_bytes, columns, o3_tracking...)
+[build] wave 18: 5 crate(s) (codegen, o3_emission, o3_passes, o3_refinement, flat_machine)
+[build] wave 19: 11 crate(s) (arm64_macos, mir_library, beside, x64_assembly, o3_emit...)
+[build] wave 20: 9 crate(s) (assembled, lanes, o3_pipeline, o3_lanes, o3_words...)
+[build] wave 21: 7 crate(s) (to_mid, flat_emission, flat_sweeping, folded, pruning...)
+[build] wave 22: 5 crate(s) (o3, static_loads, rewrite, specialized, plain_atomics)
+[build] wave 23: 5 crate(s) (o3_worker, specializer, apply, rewrite_theory, mir_optimizer)
+[build] wave 24: 1 crate(s) (flat)
+[build] wave 25: 1 crate(s) (specializing)
+[build] wave 26: 1 crate(s) (backend)
+[build] wave 27: 1 crate(s) (objects)
+[build] wave 28: 1 crate(s) (rattle)
+[build] mir: 25/210 (68.4s)
+[build] mir: 50/210 (68.4s)
+[build] mir: 75/210 (68.4s)
+[build] mir: 100/210 (68.4s)
+[build] mir: 125/210 (68.4s)
+[build] mir: 150/210 (68.4s)
+[build] mir: 175/210 (68.4s)
+[build] mir: 200/210 (68.4s)
+[build] mir: 210/210 (70.6s)
+[shims] generated $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage3/antt.shims (70,667 bytes)
+[link] built $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage3/rattle (57,007,440 bytes in 19.93s)
+=== STAGE 4: stage3/rattle -> stage4/rattle ===
+[build] wave 1: 1 crate(s) (core)
+[build] wave 2: 4 crate(s) (os, global, compiler_source, logic_hashes)
+[build] wave 3: 2 crate(s) (access, alloc)
+[build] wave 4: 1 crate(s) (heap)
+[build] wave 5: 1 crate(s) (std)
+[build] wave 6: 5 crate(s) (accepted, std_lemmas, wide_run, specializer_rules, base_slices)
+[build] wave 7: 5 crate(s) (goal_lemmas, machine, image_theory, cells_theory, specializer_passes)
+[build] wave 8: 10 crate(s) (limits, memo, x64, ids, wide_limits...)
+[build] wave 9: 14 crate(s) (base, pool, stack, x64_support, x64_theory...)
+[build] wave 10: 17 crate(s) (encoding, parallel, walk, parts, wide_x64_low...)
+[build] wave 11: 19 crate(s) (antt, mir, types, object, x64_performs...)
+[build] wave 12: 24 crate(s) (foreign, layout, assembler, x86_processor, link...)
+[build] wave 13: 23 crate(s) (adapters, runtime, table_listings, table_linking, x64_refinement...)
+[build] wave 14: 19 crate(s) (hosted, recipes, runtime_theory, x64_routines, assembly_theory...)
+[build] wave 15: 8 crate(s) (tables, x64_backend, vector, pipeline_theory, share...)
+[build] wave 16: 4 crate(s) (o3_interface, simplify, elaborate, proof_terms)
+[build] wave 17: 6 crate(s) (o3_graph, x64_linking, o3_bytes, columns, o3_tracking...)
+[build] wave 18: 5 crate(s) (codegen, o3_emission, o3_passes, o3_refinement, flat_machine)
+[build] wave 19: 11 crate(s) (arm64_macos, mir_library, beside, x64_assembly, o3_emit...)
+[build] wave 20: 9 crate(s) (assembled, lanes, o3_pipeline, o3_lanes, o3_words...)
+[build] wave 21: 7 crate(s) (to_mid, flat_emission, flat_sweeping, folded, pruning...)
+[build] wave 22: 5 crate(s) (o3, static_loads, rewrite, specialized, plain_atomics)
+[build] wave 23: 5 crate(s) (o3_worker, specializer, apply, rewrite_theory, mir_optimizer)
+[build] wave 24: 1 crate(s) (flat)
+[build] wave 25: 1 crate(s) (specializing)
+[build] wave 26: 1 crate(s) (backend)
+[build] wave 27: 1 crate(s) (objects)
+[build] wave 28: 1 crate(s) (rattle)
+[build] mir: 25/210 (66.7s)
+[build] mir: 50/210 (66.7s)
+[build] mir: 75/210 (66.7s)
+[build] mir: 100/210 (66.7s)
+[build] mir: 125/210 (66.7s)
+[build] mir: 150/210 (66.7s)
+[build] mir: 175/210 (66.7s)
+[build] mir: 200/210 (66.7s)
+[build] mir: 210/210 (68.9s)
+[shims] generated $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage4/antt.shims (70,667 bytes)
+[link] built $HOME/.local/share/rattlekit/<staging>/open-rattle/build/stage4/rattle (57,007,440 bytes in 19.91s)
+[fixed-point] stage3 sha256 = 16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6
+[fixed-point] stage4 sha256 = 16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6
+[fixed-point] SUCCESS: Stage 3 == Stage 4 BYTE-FOR-BYTE IDENTICAL!
+[install] installed $HOME/.local/share/rattlekit/<staging>/open-rattle/build/rattle and $HOME/.local/share/rattlekit/<staging>/open-rattle/build/libantt_facade.dylib
+$HOME/.local/share/rattlekit/source-87e28cb248b464167978c136681bb7fb07b39389
+
+real	172m1.358s
+user	505m49.597s
+sys	54m18.089s
+2026-12-29T17:30:47Z bin/setup --from-source exit=0
+2026-12-29T17:30:47Z $ bin/verify
+[prove] checking 42 AnTT logic libraries with rattle ...
+[prove] checked all 42 logic libraries in 12.1s
+[prove] proving theorem for `rkevents` (main.rt) ...
+[prove] theorem PROVED in 1.2s (586,884 bytes)
+[prove] running verdict -> $TMPDIR/<work>/events (target=arm64-macos) ...
+note: the verdict covers this program's MIR, but no theorem covers the ARM64 code made from it
+[prove] VERDICT PASSED & binary emitted in 0.6s (99,920 bytes)
+
+real	0m14.635s
+user	0m45.053s
+sys	0m2.520s
+2026-12-29T17:31:02Z bin/verify exit=0
+Open Rattle revision 87e28cb248b464167978c136681bb7fb07b39389
+bb2cf44cadc5ffaa7cee5f2bf3b076bdcccb0126aa4cc3a8f1ec109aa84f4d59  build/stage1/bootstrap
+16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6  build/stage2/rattle
+16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6  build/stage3/rattle
+16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6  build/stage4/rattle
+16d5a361a7f810e17f0721000194fa2f66f288479f0808a7543cf48a00d3cee6  build/rattle
+Signature checks passed.
+2026-12-29T17:31:03Z exit=0

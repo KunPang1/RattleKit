@@ -33,7 +33,14 @@ bin/verify
 bin/test
 ```
 
-[事件核心](verified/src/main.rt)用四个函数的 18 条后置条件证明双击判定、重绘时机、窗口存活条件和帧率限制。[几何核心](verified/src/geometry.rt)证明整数网格上的边界检查、点命中、相交判定和坐标往返。每格为 1/64 点。[窗口](src/windows.rt)和[单画布](src/window.rt)都使用这些规则。
+[完整构建与验证日志](docs/verification/2026-12-29-arm64-macos.txt) · 2026 年 12 月 29 日（UTC），在运行 macOS 27.4 的 Apple 芯片 Mac 上，从空的默认安装目录构建了[该版本](https://github.com/KunPang1/RattleKit/tree/72d61b49f718ac4bb8fce5550388afbf2b145b54)固定的工具链，全程未使用现成的 Rattle 编译器。构建耗时 2 小时 52 分钟，第三、四阶段的编译器逐字节一致。随后 `bin/verify` 用时 14.6 秒，检查了全部 42 个逻辑库，`theorem` 和 `verdict` 均通过。日志中的本机路径已匿名化。
+
+[几何核心](verified/src/geometry.rt)证明 1/64 点整数网格上的边界检查、尺寸限制、点命中、矩形相交和坐标往返。[事件核心](verified/src/main.rt)包含四个函数、18 条后置条件。两个事件循环各自调用其中一部分。
+
+| 事件循环 | 调用的已证明规则 | 点击和重绘行为 |
+| --- | --- | --- |
+| [单窗口和面板](src/window.rt) | `double_click`、`should_draw`、`frame_rate` | 松开鼠标时，若保留了对应的按下记录且点击次数为 2，则判为双击。暂停动画时输入仍可触发重绘。定时重绘上限为 240 FPS。 |
+| [多窗口](src/windows.rt) | `keeps_alive`、`frame_rate` | 按下鼠标时通过 `Gesture::Click` 转发系统点击次数。有待处理事件或定时到期时刷新，上限为 120 FPS。点击转发和这个循环的重绘条件未纳入证明。 |
 
 每次应用构建都先用 AnTT 对同一份核心源码执行 `theorem` 和 `verdict`，运行验证产物，通过后才继续编译 GUI。证明覆盖独立核心的 MIR。浮点数转换、网格外的计算、AppKit、原生回调以及 ARM64 机器码都在证明范围之外。完整应用仍用 `--unproved` 编译。[反例测试](tests/verification.sh)会故意把 119 FPS 映射成 1 FPS，确认构建失败。
 

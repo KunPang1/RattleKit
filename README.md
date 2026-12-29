@@ -33,7 +33,14 @@ bin/verify
 bin/test
 ```
 
-The [event core](verified/src/main.rt) uses 18 postconditions across four functions to prove when a double click counts, when to redraw, which windows keep the app alive and how frame rates are bounded. The [geometry core](verified/src/geometry.rt) proves bounds, hit tests, intersections and coordinate round trips on a grid of 1/64 point. See the [single-window](src/window.rt) and [multi-window](src/windows.rt) callers.
+[Full build and verification log](docs/verification/2026-12-29-arm64-macos.txt) · On 2026-12-29 UTC, an Apple Silicon Mac running macOS 27.4 built [RattleKit's pinned toolchain](https://github.com/KunPang1/RattleKit/tree/72d61b49f718ac4bb8fce5550388afbf2b145b54) from an empty default install directory with no seed compiler. Setup took 2 h 52 min. Stages 3 and 4 were byte-identical. `bin/verify` then checked all 42 logic libraries and passed both theorem and verdict in 14.6 seconds total. Local paths in the log are anonymized.
+
+The [geometry core](verified/src/geometry.rt) proves bounds, clamping, hit tests, intersections and coordinate round trips on a grid of 1/64 point. The [event core](verified/src/main.rt) has 18 postconditions across four functions. The two loops use different subsets.
+
+| Event loop | Proved rules used by the loop | How it handles clicks and redraws |
+| --- | --- | --- |
+| [Single window and panel](src/window.rt) | `double_click`, `should_draw`, `frame_rate` | A matching press and a click count of two trigger a double click on release. Input can redraw a paused window. Periodic redraws are capped at 240 FPS. |
+| [Multiple windows](src/windows.rt) | `keeps_alive`, `frame_rate` | The loop forwards the native click count in `Gesture::Click` on mouse down. Queued work or a timer deadline triggers a frame. The rate is capped at 120 FPS. Click forwarding and this loop's redraw condition are outside the proof. |
 
 Every app build runs AnTT's `theorem` and `verdict` on a snapshot of the core, executes its smoke cases and compiles the same files into the app. The proof covers the standalone core's MIR. Floating-point conversion, off-grid calculations, AppKit, native callbacks and ARM64 machine code are outside its scope. The complete GUI still builds with `--unproved`. A [negative test](tests/verification.sh) maps 119 FPS to 1 FPS and checks that the build stops.
 
